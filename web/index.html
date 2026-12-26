@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OC Camera Tuner</title>
+<style>
+:root{--bg:#12151a;--card:#1b2028;--in:#11151b;--line:#2a313c;--txt:#e6e9ee;--mut:#97a1b1;--acc:#ff7a1a;--ok:#2ecc71;--warn:#f1c40f;--bad:#ff6b5b}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:18px;margin:0;font-weight:600}h1 b{color:var(--acc)}
+.sp{flex:1}
+select,input,button{font:inherit;color:var(--txt);background:var(--in);border:1px solid var(--line);border-radius:6px;padding:6px 9px}
+button{cursor:pointer;background:#232a35}
+button:hover:not(:disabled){border-color:var(--acc)}
+button:disabled{opacity:.45;cursor:default}
+button.pri{background:var(--acc);border-color:var(--acc);color:#111;font-weight:600}
+button.on{border-color:var(--acc);color:var(--acc)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px;padding:14px;max-width:1500px;margin:auto;align-items:start}
+.left{position:sticky;top:14px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}.left{position:static}#view{position:sticky;top:0;z-index:2}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.card+.card{margin-top:14px}
+h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600}
+.badge{padding:3px 9px;border-radius:99px;background:#232a35;border:1px solid var(--line);font-size:12px}
+.badge.ok{border-color:var(--ok);color:var(--ok)}.badge.warn{border-color:var(--warn);color:var(--warn)}.badge.bad{border-color:var(--bad);color:var(--bad)}
+#view{position:relative;aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden;touch-action:pan-y;user-select:none}
+#view.z{touch-action:none;cursor:grab}
+#cam{width:100%;height:100%;object-fit:contain;display:block;transform-origin:0 0;-webkit-user-drag:none}
+#gridov::after{content:"";position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px;background:linear-gradient(var(--acc),var(--acc)) center/2px 100% no-repeat,linear-gradient(var(--acc),var(--acc)) center/100% 2px no-repeat}
+#gridov{position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,transparent 33.2%,#fff9 33.2% 33.4%,transparent 33.4% 66.6%,#fff9 66.6% 66.8%,transparent 66.8%),linear-gradient(transparent 33.1%,#fff9 33.1% 33.5%,transparent 33.5% 66.5%,#fff9 66.5% 66.9%,transparent 66.9%)}
+#peek{position:absolute;left:8px;top:8px;background:#000b;padding:3px 9px;border-radius:6px;font-size:12px}
+#nocam{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--mut)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
+#meter{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;margin-top:12px;align-items:center}
+#hist{width:100%;height:46px;background:var(--in);border-radius:6px;display:block}
+.mut{color:var(--mut)}.small{font-size:12px}
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:9px 0;border-top:1px solid var(--line);align-items:center}
+.ctl:first-child{border-top:0;padding-top:0}
+.ctl .n{display:flex;gap:7px;align-items:center;min-width:0}
+.ctl .dot{width:7px;height:7px;border-radius:50%;background:var(--acc);flex:none;visibility:hidden}
+.ctl.diff .dot{visibility:visible}
+.ctl .v{display:flex;gap:6px;align-items:center}
+.ctl input[type=number]{width:78px;text-align:right}
+.ctl input[type=range]{grid-column:1/-1;width:100%;padding:0;accent-color:var(--acc);height:22px;background:none;border:0}
+.ctl .h{grid-column:1/-1}
+.ctl.off label,.ctl.off input{opacity:.45}
+.ctl .rst{padding:4px 8px}
+input[type=checkbox]{accent-color:var(--acc);width:18px;height:18px}
+.prof{display:flex;gap:6px;align-items:center;padding:7px 0;border-top:1px solid var(--line)}
+.prof:first-child{border-top:0}
+.prof .nm{flex:1;min-width:0;overflow-wrap:anywhere}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+label.row{flex-wrap:nowrap}label.row input{flex:none}
+.row input[type=text]{flex:1;min-width:120px}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--acc);padding:8px 14px;border-radius:8px;max-width:90vw;z-index:5}
+#toast.err{border-color:var(--bad)}
+</style>
+</head>
+<body>
+<header>
+  <h1>OC <b>Camera Tuner</b></h1>
+  <span class="badge" id="mode" hidden></span><span class="badge" id="st" hidden></span>
+  <span class="mut small" id="ver"></span><span class="sp"></span>
+  <select id="lang" data-a="lang"><option value="auto">Auto</option><option value="it">Italiano</option><option value="en">English</option></select>
+</header>
+<main>
+  <section class="left"><div class="card">
+    <div id="view"><img id="cam" alt="" draggable="false"><div id="gridov" hidden></div><div id="peek" hidden></div><div id="nocam" hidden></div></div>
+    <div class="btns">
+      <button id="b_peek" data-t="peek"></button>
+      <button id="b_stock" data-t="stock"></button>
+      <button id="b_grid" data-t="grid"></button>
+      <button id="b_fit" data-t="fit" disabled></button>
+      <button id="b_shot" data-t="shot"></button>
+    </div>
+    <div class="btns" id="views"></div>
+    <div id="meter">
+      <div><canvas id="hist" width="256" height="46"></canvas><div class="mut small" data-t="hist"></div></div>
+      <div class="small"><div id="burn"></div><div id="dark"></div></div>
+    </div>
+    <div class="mut small" id="advice" style="margin-top:6px"></div>
+  </div></section>
+  <section>
+    <div class="card">
+      <h2 data-t="profiles"></h2>
+      <div id="profs"></div>
+      <form class="row" id="f_save" style="margin-top:8px"><input type="text" id="pname" maxlength="40" data-p="pname" data-a="pname"><button class="pri" data-t="save"></button></form>
+      <div class="mut small" id="dirty" style="margin-top:6px"></div>
+      <label class="row" style="margin-top:10px"><input type="checkbox" id="reapply"><span data-t="reapply"></span></label>
+    </div>
+    <div class="card">
+      <h2 data-t="start"></h2>
+      <div class="row" id="presets"></div>
+      <div class="mut small" style="margin-top:8px" data-t="start_h"></div>
+    </div>
+    <div class="card"><h2 data-t="controls"></h2><div id="ctls"></div></div>
+    <div class="card">
+      <h2 data-t="lamp"></h2>
+      <div id="lamp" hidden>
+        <label class="row"><input type="checkbox" id="l_on"><span data-t="l_on"></span></label>
+        <div class="ctl" style="border:0"><label for="l_b" data-t="l_b"></label><span id="l_bv"></span><input type="range" id="l_b" min="3" max="100"></div>
+        <div class="ctl" style="border:0;padding-top:0"><label for="l_k" data-t="l_k"></label><span id="l_kv"></span><input type="range" id="l_k" min="2900" max="7000" step="50"></div>
+        <div class="row" id="l_pre"></div>
+      </div>
+      <div class="mut small" id="l_st" style="margin:8px 0"></div>
+      <form class="row" id="f_lamp"><input type="text" id="l_host" data-p="l_host" data-a="l_host"><input type="number" id="l_port" min="1" max="65535" style="width:86px" data-a="l_port"><button data-t="connect"></button></form>
+    </div>
+    <div class="card">
+      <h2 data-t="other"></h2>
+      <div class="row"><label class="row"><span data-t="port"></span><input type="number" id="port" min="1" max="65535" style="width:90px"></label>
+      <button id="b_imp" data-t="import"></button><input type="file" id="file" accept=".json,application/json" hidden></div>
+    </div>
+  </section>
+</main>
+<div id="toast" role="status" hidden></div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const MAINS=9963800,EXPA=10094849,EXP=10094850,PRIO=10094851,WBA=9963788,WBT=9963802;
+const T={
+it:{peek:"Tieni premuto: profilo salvato",grid:"Griglia",stock:"Tieni premuto: di fabbrica",peek_s:"Valori di fabbrica",fit:"Zoom 1:1",shot:"Salva foto",
+first_layer:"Primo layer",prime_tower:"Torre di spurgo",back_left:"Angolo dietro a sinistra",tool_docks:"Parcheggio tool",v_save:"Salva vista",v_del:"Elimina vista",v_name:"Nome della vista (se esiste già viene aggiornata)",v_zoom:"Prima ingrandisci l'immagine sulla zona che ti serve",
+lamp:"Luce Elgato Key Light (facoltativa)",l_on:"Accesa",l_b:"Luminosità",l_k:"Colore",l_warm:"Calda",l_day:"Giorno",l_bright:"Forte",l_host:"IP della lampada",l_port:"Porta della lampada",connect:"Collega",l_none:"Se hai questa lampada Wi-Fi vicino alla stampante, scrivi il suo IP per comandarla da qui.",l_ok:"Lampada collegata. Per toglierla svuota l'IP e premi Collega.",l_no:e=>"La lampada non risponde ("+e+").",hist:"Luminosità, dallo scuro (sinistra) al chiaro (destra)",
+profiles:"Profili",save:"Salva",pname:"Nome del profilo",reapply:"Riscrivi il profilo attivo all'avvio e quando la camera si ricollega",
+start:"Punti di partenza",start_h:"Provano i valori sulla camera senza salvare nulla. L'esposizione segue la rete a 50 o 60 Hz scelta sotto.",
+controls:"Regolazioni",other:"Altro",port:"Porta dello stream",import:"Importa profilo",
+soc:"SoC",tunneled:"Tunneled",cam_ok:"Camera collegata",cam_no:"Camera assente",
+apply:"Applica",active:"attivo",del:"Elimina",exp:"Esporta",noprof:"Nessun profilo. Regola l'immagine, scrivi un nome e salva: finché non salvi, dopo un riavvio la camera torna com'era.",
+dirty:n=>"Valori diversi dal profilo attivo: "+n+". Salva per tenerli.",clean:"La camera è uguale al profilo attivo.",
+p_sharp:"Fissa e nitida",p_dark:"Pezzi scuri",p_auto:"Tutto automatico",p_def:"Valori di fabbrica",
+burn:"Bruciato",darkp:"Nero",a_burn:"Zone bruciate: abbassa l'esposizione, poi la luminosità.",a_dark:"Immagine buia: alza l'esposizione, poi gamma o luminosità.",a_ok:"Luce equilibrata.",a_no:"Non riesco a leggere una foto dallo stream.",
+off_wb:"Lo decide il bianco automatico",off_ex:"Lo decide l'esposizione automatica",off:"Lo decide la modalità automatica",
+h_mains:"Italia ed Europa: 50 Hz. Con quello sbagliato la luce di casa fa le bande.",
+h_exp:(ms,s)=>ms+" ms. Con luci che sfarfallano restano pulite "+s+" (multipli di mezzo ciclo).",h_prio:"Acceso: al buio la camera rallenta i fotogrammi per schiarire.",
+reset:"Riporta al valore di fabbrica",saved:"Profilo salvato",applied:"Profilo applicato",deleted:"Profilo eliminato",imported:"Profilo importato",set:"Impostazioni salvate",
+q_del:n=>"Eliminare il profilo \""+n+"\"?",q_over:n=>"Il profilo \""+n+"\" esiste già. Lo sovrascrivo?",badfile:"Questo file non contiene regolazioni della camera",
+rejected:n=>"La camera ha rifiutato: "+n,fail:"Operazione non riuscita: ",offline:"Il plugin non risponde",needname:"Scrivi un nome per il profilo",
+nostream:"Stream non disponibile. Controlla la porta in Altro.",peeking:"Profilo salvato",lang:"Lingua",none:"Nessuna regolazione disponibile"},
+en:{peek:"Hold: saved profile",grid:"Grid",stock:"Hold: factory values",peek_s:"Factory values",fit:"Zoom 1:1",shot:"Save photo",
+first_layer:"First layer",prime_tower:"Prime tower",back_left:"Back left corner",tool_docks:"Tool docks",v_save:"Save view",v_del:"Delete view",v_name:"View name (an existing one is updated)",v_zoom:"First zoom the picture on the area you need",
+lamp:"Elgato Key Light (optional)",l_on:"On",l_b:"Brightness",l_k:"Colour",l_warm:"Warm",l_day:"Daylight",l_bright:"Bright",l_host:"Lamp IP",l_port:"Lamp port",connect:"Connect",l_none:"If you have this Wi-Fi lamp near the printer, type its IP to control it from here.",l_ok:"Lamp connected. To remove it, empty the IP and press Connect.",l_no:e=>"The lamp is not answering ("+e+").",hist:"Brightness, from dark (left) to light (right)",
+profiles:"Profiles",save:"Save",pname:"Profile name",reapply:"Write the active profile again at boot and when the camera is reconnected",
+start:"Starting points",start_h:"They try the values on the camera and save nothing. Exposure follows the 50 or 60 Hz mains chosen below.",
+controls:"Controls",other:"Other",port:"Stream port",import:"Import profile",
+soc:"SoC",tunneled:"Tunneled",cam_ok:"Camera connected",cam_no:"Camera missing",
+apply:"Apply",active:"active",del:"Delete",exp:"Export",noprof:"No profiles. Adjust the picture, type a name and save: until you save, a reboot brings the camera back to what it was.",
+dirty:n=>"Values that differ from the active profile: "+n+". Save to keep them.",clean:"The camera matches the active profile.",
+p_sharp:"Fixed and sharp",p_dark:"Dark parts",p_auto:"All automatic",p_def:"Factory values",
+burn:"Burnt",darkp:"Black",a_burn:"Burnt areas: lower the exposure, then the brightness.",a_dark:"Dark picture: raise the exposure, then gamma or brightness.",a_ok:"Balanced light.",a_no:"Cannot read a photo from the stream.",
+off_wb:"Set by automatic white balance",off_ex:"Set by automatic exposure",off:"Set by the automatic mode",
+h_mains:"Europe: 50 Hz. USA: 60 Hz. With the wrong one, room lights make bands.",
+h_exp:(ms,s)=>ms+" ms. With flickering lights these stay clean: "+s+" (multiples of half a cycle).",h_prio:"On: in the dark the camera drops frames to get brighter.",
+reset:"Back to the factory value",saved:"Profile saved",applied:"Profile applied",deleted:"Profile deleted",imported:"Profile imported",set:"Settings saved",
+q_del:n=>"Delete the profile \""+n+"\"?",q_over:n=>"The profile \""+n+"\" already exists. Overwrite it?",badfile:"This file has no camera controls in it",
+rejected:n=>"The camera refused: "+n,fail:"Failed: ",offline:"The plugin is not answering",needname:"Type a name for the profile",
+nostream:"Stream not available. Check the port under Other.",peeking:"Saved profile",lang:"Language",none:"No controls available"}};
+const NAMES={9963776:"Luminosità",9963777:"Contrasto",9963778:"Saturazione",9963779:"Tinta",9963788:"Bianco automatico",9963792:"Gamma",9963795:"Guadagno",9963800:"Frequenza di rete (anti-sfarfallio)",9963802:"Temperatura del bianco (K)",9963803:"Nitidezza",9963804:"Compensazione controluce",10094849:"Modalità esposizione",10094850:"Esposizione",10094851:"Fotogrammi variabili",10094858:"Messa a fuoco",10094860:"Messa a fuoco automatica"};
+const MENU_IT={9963800:{0:"Spento"},10094849:{0:"Automatica",1:"Manuale",2:"Priorità tempi",3:"Automatica (diaframma fisso)"}};
+/* exposure first, then white, then the rest */
+const ORDER=[MAINS,EXPA,EXP,PRIO,WBA,WBT];
+let S=null,L="en",peek=null,busyUntil=0;
+const t=(k,...a)=>{const v=T[L][k];return typeof v==="function"?v(...a):v};
+const el=(tag,o={},...kids)=>{const e=Object.assign(document.createElement(tag),o);e.append(...kids);return e};
+let toastT;function toast(m,err){const x=$("toast");x.textContent=m;x.className=err?"err":"";x.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>x.hidden=true,err?6000:2500)}
+async function api(p,body){
+  let r,j;
+  try{r=await fetch(p,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});j=await r.json()}
+  catch(e){throw new Error(t("offline"))}
+  if(!r.ok)throw new Error(t("fail")+(j.error||r.status));
+  return j}
+const byId=id=>S.controls.find(c=>c.id===id);
+const cname=c=>L==="it"&&NAMES[c.id]||c.name;
+const prof=()=>S.config.profiles[S.config.active];
+const diff=c=>{const p=prof();return!!p&&!c.inactive&&!c.read_only&&p[c.id]!==undefined&&p[c.id]!==c.value};
+function take(j){S=j;const e=Object.keys(j.errors||{});if(e.length)toast(t("rejected",e.map(i=>{const c=byId(+i);return c?cname(c):i}).join(", ")),1);render()}
+async function act(p,b,msg){try{const j=await api(p,b);if(msg)toast(msg);take(j);return true}catch(e){toast(e.message,1);return false}}
+
+/* one write at a time: while a slider moves only the last value is sent */
+const pend={};let sending=false;
+function setCtl(id,v){pend[id]=v;const c=byId(id);c.value=v;busyUntil=Date.now()+1500;flush()}
+async function flush(){
+  if(sending)return;sending=true;
+  try{while(Object.keys(pend).length){const b={...pend};for(const k in b)delete pend[k];
+    const j=await api("/api/set",{controls:b});
+    if(!Object.keys(pend).length)take(j)}}
+  catch(e){for(const k in pend)delete pend[k];toast(e.message,1);refresh(1)}
+  sending=false}
+
+const rows={};
+function row(c){
+  const r=el("div",{className:"ctl"}),lab=el("label",{htmlFor:"c"+c.id}),v=el("div",{className:"v"}),hint=el("div",{className:"h mut small"});
+  const n=el("div",{className:"n"},el("span",{className:"dot"}),lab);
+  const o={r,lab,hint,type:c.type};
+  if(c.type==="bool"){o.i=el("input",{type:"checkbox",id:"c"+c.id});o.i.onchange=()=>setCtl(c.id,o.i.checked?1:0);v.append(o.i)}
+  else if(c.type==="menu"){o.i=el("select",{id:"c"+c.id});o.i.onchange=()=>setCtl(c.id,+o.i.value);v.append(o.i)}
+  else{o.i=el("input",{type:"number",id:"c"+c.id,min:c.min,max:c.max,step:c.step});
+    o.i.onchange=()=>{const x=Math.round(+o.i.value);if(o.i.value===""||!isFinite(x)){render();return}setCtl(c.id,Math.min(c.max,Math.max(c.min,x)))};
+    o.s=el("input",{type:"range",min:c.min,max:c.max,step:c.step});
+    o.s.oninput=()=>{o.i.value=o.s.value;setCtl(c.id,+o.s.value)};v.append(o.i)}
+  o.x=el("button",{className:"rst",textContent:"↺"});o.x.onclick=()=>setCtl(c.id,byId(c.id).default);v.append(o.x);
+  r.append(n,v);if(o.s)r.append(o.s);r.append(hint);return o}
+function hintOf(c){
+  if(c.inactive)return t(c.id===WBT?"off_wb":c.id===EXP?"off_ex":"off");
+  if(c.id===MAINS)return t("h_mains");
+  if(c.id===PRIO)return t("h_prio");
+  if(c.id===EXP){const h=half();return t("h_exp",(c.value/10).toFixed(1),[1,2,3].map(k=>Math.round(h*k)).join(", "))}
+  return""}
+/* UVC exposure is in 0.1 ms; lights flicker at twice the mains frequency */
+const half=()=>{const m=byId(MAINS);return m&&m.value===2?1000/12:100};
+function render(){
+  if(!S)return;
+  const lg=S.config.language;L=lg==="auto"?((navigator.language||"en").toLowerCase().startsWith("it")?"it":"en"):lg;
+  document.documentElement.lang=L;$("lang").value=lg;
+  document.querySelectorAll("[data-t]").forEach(e=>e.textContent=t(e.dataset.t));
+  document.querySelectorAll("[data-p]").forEach(e=>e.placeholder=t(e.dataset.p));
+  document.querySelectorAll("[data-a]").forEach(e=>e.setAttribute("aria-label",t(e.dataset.a)));
+  $("ver").textContent="v"+S.version;
+  $("mode").hidden=$("st").hidden=false;$("mode").textContent=t(S.mode);
+  $("st").textContent=t(S.camera?"cam_ok":"cam_no");$("st").className="badge "+(S.camera?"ok":"bad");$("st").title=S.camera_error||S.device;
+  /* controls */
+  const box=$("ctls"),list=[...S.controls].sort((a,b)=>{const i=ORDER.indexOf(a.id),k=ORDER.indexOf(b.id);return(i<0?99:i)-(k<0?99:k)});
+  const key=list.map(c=>c.id).join();
+  if(box.dataset.key!==key){box.dataset.key=key;box.textContent="";for(const k in rows)delete rows[k];
+    for(const c of list){rows[c.id]=row(c);box.append(rows[c.id].r)}
+    if(!list.length)box.append(el("div",{className:"mut",textContent:t("none")}))}
+  for(const c of list){const o=rows[c.id],off=c.inactive||c.read_only;
+    o.lab.textContent=cname(c);o.r.classList.toggle("off",off);o.r.classList.toggle("diff",diff(c));
+    o.i.disabled=o.x.disabled=off;if(o.s){o.s.disabled=off;o.s.setAttribute("aria-label",cname(c))}
+    o.x.title=t("reset")+": "+c.default;o.x.setAttribute("aria-label",cname(c)+", "+o.x.title);if(!off)o.x.disabled=c.value===c.default;
+    o.hint.textContent=hintOf(c);o.hint.hidden=!o.hint.textContent;
+    if(c.type==="menu"){o.i.textContent="";for(const m of c.menu)o.i.append(el("option",{value:m.value,textContent:L==="it"&&(MENU_IT[c.id]||{})[m.value]||m.label}));o.i.value=c.value}
+    else if(c.type==="bool")o.i.checked=!!c.value;
+    else{if(document.activeElement!==o.i)o.i.value=c.value;if(+o.s.value!==c.value)o.s.value=c.value}}
+  /* profiles */
+  const pb=$("profs"),names=Object.keys(S.config.profiles);pb.textContent="";
+  if(!names.length)pb.append(el("div",{className:"mut small",textContent:t("noprof")}));
+  for(const n of names){const on=n===S.config.active,d=el("div",{className:"prof"},el("span",{className:"nm",textContent:n}));
+    if(on)d.append(el("span",{className:"badge ok",textContent:t("active")}));
+    const b=(k,f)=>{const x=el("button",{textContent:t(k)});x.setAttribute("aria-label",t(k)+": "+n);x.onclick=f;d.append(x);return x};
+    b("apply",()=>act("/api/profile/apply",{name:n},t("applied"))).disabled=!S.camera;
+    b("exp",()=>exportP(n));
+    b("del",()=>confirm(t("q_del",n))&&act("/api/profile/delete",{name:n},t("deleted")));pb.append(d)}
+  const nd=S.controls.filter(diff).length;$("dirty").textContent=prof()&&S.camera?(nd?t("dirty",nd):t("clean")):"";
+  $("reapply").checked=S.config.reapply;if(document.activeElement!==$("port"))$("port").value=S.config.camera_port;
+  $("b_peek").disabled=!prof()||!S.camera;$("b_stock").disabled=!S.camera;viewsUI();lampUI();$("f_save").querySelector("button").disabled=!S.camera;
+  const pr=$("presets");pr.textContent="";
+  for(const k of["p_sharp","p_dark","p_auto","p_def"]){const x=el("button",{textContent:t(k),disabled:!S.camera});x.onclick=()=>k==="p_def"?act("/api/reset",{}):act("/api/set",{controls:preset(k)});pr.append(x)}
+  $("nocam").textContent=t("nostream");}
+/* starting values measured by CosmicHarbor on the Creator camera (05a3:9230); the mains setting is never touched */
+function preset(k){
+  const h=half(),P={
+  p_sharp:{9963776:148,9963777:33,9963778:65,9963779:0,[WBA]:1,9963792:138,9963803:4,9963804:1,[EXPA]:1,[EXP]:Math.round(h),[PRIO]:0},
+  p_dark:{9963776:162,9963777:36,9963778:60,9963779:0,[WBA]:1,9963792:148,9963803:4,9963804:2,[EXPA]:1,[EXP]:Math.round(h*2),[PRIO]:0},
+  p_auto:{[WBA]:1,[EXPA]:3,[PRIO]:1}}[k];
+  return Object.fromEntries(Object.entries(P).filter(([i])=>byId(+i)))}
+function download(blob,name){const a=el("a",{href:URL.createObjectURL(blob),download:name});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+function exportP(n){download(new Blob([JSON.stringify({name:n,controls:S.config.profiles[n]},null,2)],{type:"application/json"}),"camera-"+n.replace(/[^\w-]+/g,"_")+".json")}
+$("b_imp").onclick=()=>$("file").click();
+$("file").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;
+  let j;try{j=JSON.parse(await f.text())}catch(x){}
+  if(!j||typeof j.controls!=="object"||!j.controls){toast(t("badfile"),1);return}
+  const n=String(j.name||j.profile||f.name.replace(/\.json$/i,"")).trim().slice(0,40);
+  if(S.config.profiles[n]&&!confirm(t("q_over",n)))return;
+  act("/api/profile/import",{name:n,controls:j.controls},t("imported"))};
+$("f_save").onsubmit=async e=>{e.preventDefault();const n=$("pname").value.trim()||S.config.active;
+  if(!n){toast(t("needname"),1);$("pname").focus();return}
+  if(n!==S.config.active&&S.config.profiles[n]&&!confirm(t("q_over",n)))return;
+  if(await act("/api/profile/save",{name:n},t("saved")))$("pname").value=""};
+$("reapply").onchange=e=>act("/api/config",{reapply:e.target.checked},t("set"));
+$("lang").onchange=e=>act("/api/config",{language:e.target.value});
+$("port").onchange=async e=>{if(await act("/api/config",{camera_port:+e.target.value},t("set")))stream()};
+
+/* hold to compare: the saved profile goes on the camera, then the values being tried come back */
+let peekQ=Promise.resolve();
+function peekOn(stock){if(peek)return;
+  const l=S.controls.filter(c=>!c.read_only);peek=Object.fromEntries(l.filter(c=>!c.inactive).map(c=>[c.id,c.value]));
+  $("peek").textContent=t(stock?"peek_s":"peeking");$("peek").hidden=false;
+  const p=stock?Object.fromEntries(l.map(c=>[c.id,c.default])):prof();
+  peekQ=peekQ.then(()=>api("/api/set",{controls:p})).catch(e=>toast(e.message,1))}
+function peekOff(){if(!peek)return;const b=peek;$("peek").hidden=true;
+  peekQ=peekQ.then(()=>api("/api/set",{controls:b})).then(j=>{peek=null;take(j)}).catch(e=>{peek=null;toast(e.message,1)})}
+let own=null;   /* the button being held: the other one losing focus must not stop it */
+for(const[k,st]of[["b_peek",0],["b_stock",1]]){const b=$(k);
+  b.onpointerdown=e=>{if(b.disabled)return;b.setPointerCapture(e.pointerId);own=b;peekOn(st)};b.onpointerup=b.onpointercancel=peekOff;
+  b.onkeydown=e=>{if((e.key===" "||e.key==="Enter")&&!e.repeat){e.preventDefault();own=b;peekOn(st)}};b.onkeyup=peekOff;b.onblur=()=>{if(own===b)peekOff()};b.oncontextmenu=e=>e.preventDefault()}
+
+/* views: zoom and center, saved on the printer */
+let vsel="";
+function viewsUI(){const b=$("views"),V=S.config.views;b.textContent="";if(!V[vsel])vsel="";
+  for(const n in V){const x=el("button",{textContent:T[L][n]&&typeof T[L][n]==="string"&&["first_layer","prime_tower","back_left","tool_docks"].includes(n)?t(n):n,className:n===vsel?"on":""});
+    x.onclick=()=>{vsel=n;const v=V[n];z=v.zoom;x_y(v.x,v.y);viewsUI()};b.append(x)}
+  const s=el("button",{textContent:"+ "+t("v_save")});s.onclick=()=>{if(z<=1.01){toast(t("v_zoom"),1);return}
+    const c=center(),n=(prompt(t("v_name"),vsel&&!T[L][vsel]?vsel:"")||"").trim().slice(0,40);if(!n)return;
+    const k=Object.keys(V).find(i=>i===n||T[L][i]===n)||n;vsel=k;act("/api/config",{views:{...V,[k]:{zoom:z,...c}}},t("set"))};b.append(s);
+  if(vsel){const d=el("button",{textContent:t("v_del")});d.onclick=()=>{const w={...V};delete w[vsel];vsel="";z=1;place();act("/api/config",{views:w},t("set"))};b.append(d)}}
+const center=()=>({x:(view.clientWidth/2-x)/z/view.clientWidth,y:(view.clientHeight/2-y)/z/view.clientHeight});
+function x_y(cx,cy){x=view.clientWidth*(.5-cx*z);y=view.clientHeight*(.5-cy*z);place()}
+
+/* Elgato lamp, through the plugin */
+let lamp=null,lq=null,lbusy=false;
+async function lampGo(b){lq={...lq,...b};if(lbusy)return;lbusy=true;
+  while(lq){const q=lq;lq=null;try{const r=await api("/api/light",Object.keys(q).length?q:undefined);if(!lq)lamp=r}catch(e){lamp={configured:true,reachable:false,error:e.message}}}
+  lbusy=false;lampUI()}
+function lampUI(){const c=S.config;if(!$("f_lamp").contains(document.activeElement)){$("l_host").value=c.light_host;$("l_port").value=c.light_port}
+  const ok=!!(lamp&&lamp.reachable&&c.light_host);$("lamp").hidden=!ok;
+  $("l_st").textContent=!c.light_host?t("l_none"):!lamp?"":ok?t("l_ok"):t("l_no",lamp.error||"?");
+  if(ok&&!lbusy){$("l_on").checked=lamp.on;$("l_b").value=lamp.brightness;$("l_k").value=lamp.kelvin}
+  $("l_bv").textContent=$("l_b").value+"%";$("l_kv").textContent=$("l_k").value+" K";
+  const p=$("l_pre");p.textContent="";
+  for(const[k,v]of[["l_warm",{on:1,brightness:40,kelvin:3200}],["l_day",{on:1,brightness:65,kelvin:5200}],["l_bright",{on:1,brightness:100,kelvin:5600}]]){const x=el("button",{textContent:t(k)});x.onclick=()=>lampGo(v);p.append(x)}}
+$("l_on").onchange=e=>lampGo({on:e.target.checked?1:0});
+$("l_b").oninput=e=>{$("l_bv").textContent=e.target.value+"%";lampGo({brightness:+e.target.value})};
+$("l_k").oninput=e=>{$("l_kv").textContent=e.target.value+" K";lampGo({kelvin:+e.target.value})};
+$("f_lamp").onsubmit=async e=>{e.preventDefault();document.activeElement.blur();lamp=null;
+  if(await act("/api/config",{light_host:$("l_host").value.trim(),light_port:+$("l_port").value||9123})&&S.config.light_host)lampGo({})};
+
+/* stream: ustreamer, then mjpg-streamer, then single photos */
+const cam=$("cam");let tryN=0,poll=null;
+function stream(){clearTimeout(poll);poll=null;tryN=0;next()}
+function next(){const b="http://"+location.hostname+":"+S.config.camera_port;
+  if(tryN===0)cam.src=b+"/stream?dual_final_frames=1&advance_headers=1";else if(tryN===1)cam.src=b+"/?action=stream";else cam.src="/frame?"+Date.now()}
+cam.onerror=()=>{tryN++;if(tryN>2){$("nocam").hidden=false;poll=setTimeout(stream,10000)}else next()};
+cam.onload=()=>{$("nocam").hidden=true;if(tryN===2){clearTimeout(poll);poll=setTimeout(next,700)}};
+
+/* zoom */
+let z=1,x=0,y=0;const view=$("view"),pts=new Map();let pd=0;
+function place(){const w=view.clientWidth,h=view.clientHeight;x=Math.min(0,Math.max(w-w*z,x));y=Math.min(0,Math.max(h-h*z,y));
+  cam.style.transform=z===1?"":`translate(${x}px,${y}px) scale(${z})`;view.classList.toggle("z",z>1);$("b_fit").disabled=z===1}
+function zoom(f,cx,cy){const n=Math.min(6,Math.max(1,z*f));x=cx-(cx-x)*n/z;y=cy-(cy-y)*n/z;z=n;place()}
+const pos=e=>{const r=view.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+view.addEventListener("wheel",e=>{e.preventDefault();zoom(e.deltaY<0?1.2:1/1.2,...pos(e))},{passive:false});
+view.ondblclick=e=>z>1?(z=1,place()):zoom(2.5,...pos(e));
+view.onpointerdown=e=>{pts.set(e.pointerId,pos(e));if(z>1)view.setPointerCapture(e.pointerId);pd=0};
+view.onpointermove=e=>{if(!pts.has(e.pointerId))return;const o=pts.get(e.pointerId),p=pos(e);pts.set(e.pointerId,p);
+  if(pts.size===2){const[a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pd)zoom(d/pd,(a[0]+b[0])/2,(a[1]+b[1])/2);pd=d}
+  else if(z>1){x+=p[0]-o[0];y+=p[1]-o[1];place()}};
+view.onpointerup=view.onpointercancel=view.onpointerleave=e=>{pts.delete(e.pointerId);pd=0};
+addEventListener("resize",place);
+$("b_fit").onclick=()=>{z=1;place()};
+$("b_grid").onclick=()=>{const g=$("gridov");g.hidden=!g.hidden;$("b_grid").classList.toggle("on",!g.hidden);$("b_grid").setAttribute("aria-pressed",!g.hidden)};
+$("b_shot").onclick=async()=>{try{const r=await fetch("/frame",{cache:"no-store"});if(!r.ok)throw 0;let b=await r.blob();
+  if(z>1){const i=await createImageBitmap(b),W=i.width,H=i.height,k=Math.min(view.clientWidth/W,view.clientHeight/H),ox=(view.clientWidth-W*k)/2,oy=(view.clientHeight-H*k)/2;
+    const x0=Math.max(0,(-x/z-ox)/k),y0=Math.max(0,(-y/z-oy)/k),x1=Math.min(W,((view.clientWidth-x)/z-ox)/k),y1=Math.min(H,((view.clientHeight-y)/z-oy)/k);
+    const c=el("canvas",{width:Math.round(x1-x0),height:Math.round(y1-y0)});c.getContext("2d").drawImage(i,x0,y0,x1-x0,y1-y0,0,0,c.width,c.height);i.close();b=await new Promise(o=>c.toBlob(o,"image/jpeg",.95))}
+  download(b,"camera-"+new Date().toISOString().slice(0,19).replace(/:/g,"-")+".jpg")}catch(e){toast(t("a_no"),1)}};
+
+/* light meter: one photo every 3 s, only while the page is visible */
+const mc=el("canvas",{width:160,height:90}),mx=mc.getContext("2d",{willReadFrequently:true});
+async function meter(){
+  if(S&&!document.hidden&&!peek)try{
+    const r=await fetch("/frame",{cache:"no-store"});if(!r.ok)throw 0;
+    const im=await createImageBitmap(await r.blob());mx.drawImage(im,0,0,160,90);im.close();
+    const d=mx.getImageData(0,0,160,90).data,h=new Array(64).fill(0);let hi=0,lo=0;const n=d.length/4;
+    for(let i=0;i<d.length;i+=4){const v=.2126*d[i]+.7152*d[i+1]+.0722*d[i+2];h[v>>2]++;if(v>=250)hi++;if(v<=8)lo++}
+    const c=$("hist"),g=c.getContext("2d"),m=Math.max(...h.slice(1,63),1);g.clearRect(0,0,256,46);
+    h.forEach((v,i)=>{const q=Math.min(46,v/m*44);g.fillStyle=i===63?"#ff6b5b":"#97a1b1";g.fillRect(i*4,46-q,3,q)});
+    const ph=hi/n*100,pl=lo/n*100;$("burn").textContent=t("burn")+" "+ph.toFixed(1)+"%";$("dark").textContent=t("darkp")+" "+pl.toFixed(1)+"%";
+    $("burn").style.color=ph>3?"var(--bad)":"";$("dark").style.color=pl>40?"var(--warn)":"";
+    $("advice").textContent=t(ph>3?"a_burn":pl>40?"a_dark":"a_ok")}
+  catch(e){$("advice").textContent=t("a_no");$("burn").textContent=$("dark").textContent=""}
+  setTimeout(meter,3000)}
+async function refresh(force){if(!force&&(document.hidden||sending||peek||Date.now()<busyUntil))return;
+  try{const j=await api("/api/state");if(force||!(sending||peek||Date.now()<busyUntil)){S=j;render()}}
+  catch(e){if(force)toast(e.message,1);if(S){S.camera=false;S.camera_error=e.message;render()}}}
+(async()=>{L=(navigator.language||"en").toLowerCase().startsWith("it")?"it":"en";
+  while(!S){await refresh(1);if(!S)await new Promise(r=>setTimeout(r,3000))}
+  stream();meter();if(S.config.light_host)lampGo({});setInterval(refresh,5000)})();
+</script>
+</body>
+</html>

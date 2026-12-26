@@ -1,0 +1,3 @@
+scripts/oc-camera-tuner binary
+*.sh text eol=lf
+*.py text eol=lf
