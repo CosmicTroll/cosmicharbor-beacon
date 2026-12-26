@@ -1,0 +1,27 @@
+--- a/startup/scripts/30-camera.sh
++++ b/startup/scripts/30-camera.sh
+@@ -1,5 +1,6 @@
+ # Optional post-start V4L2 camera controls restore for OpenCreator.
+ # Apply this hunk right after ustreamer is launched in 30-camera.sh.
++# Safe no-op if camera_tuner.py or camera_controls.json is absent.
+ #
+ # Existing ustreamer command is preserved unchanged:
+ #   nice -n 10 ustreamer --device=/dev/video0 --format=MJPEG --encoder=HW \
+@@ -7,3 +8,16 @@
+ #     --host=0.0.0.0 --port=8080 --allow-origin='*' \
+ #     --drop-same-frames=30 --slowdown --tcp-nodelay
+ #
++# >>> opencreator-camera-tuner start
++CAMERA_TUNER_PY="${CAMERA_TUNER_PY:-/usr/data/opencreator/camera-tuner/camera_tuner.py}"
++CAMERA_TUNER_CFG="${CAMERA_TUNER_CFG:-/usr/data/opencreator/klipper/config/camera_controls.json}"
++PYTHON_BIN="${CAMERA_TUNER_PYTHON:-/usr/data/python-hf/bin/python3.13}"
++if [ -x "$PYTHON_BIN" ] && [ -f "$CAMERA_TUNER_PY" ] && [ -f "$CAMERA_TUNER_CFG" ]; then
++    (
++        sleep 2
++        "$PYTHON_BIN" "$CAMERA_TUNER_PY" \
++            --device /dev/video0 \
++            --config "$CAMERA_TUNER_CFG" \
++            --apply-only --retries 15 --retry-delay 1
++    ) >/tmp/camera-tuner-boot.log 2>&1 &
++fi
++# <<< opencreator-camera-tuner end

@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+
+# Local runtime & private network configs
+keylight_config.json
+*.local.json
+*.bak
+*.bak.*
+*.log
+*.pid
+secrets.*
+*.webhook
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.tmp

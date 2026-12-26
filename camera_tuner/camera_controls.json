@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "profile": "personal_best_60hz_30fps",
+  "hardware": {
+    "usb_id": "05a3:9230",
+    "mode": "1280x720 MJPEG @ 30 fps"
+  },
+  "controls": {
+    "9963776": 148,
+    "9963777": 33,
+    "9963778": 65,
+    "9963779": 0,
+    "9963788": 1,
+    "9963792": 138,
+    "9963800": 2,
+    "9963802": 4800,
+    "9963803": 4,
+    "9963804": 1,
+    "10094849": 1,
+    "10094850": 120,
+    "10094851": 0
+  },
+  "labels": {
+    "9963776": "Brightness",
+    "9963777": "Contrast",
+    "9963778": "Saturation",
+    "9963779": "Hue",
+    "9963788": "White Balance Temperature, Auto",
+    "9963792": "Gamma",
+    "9963800": "Power Line Frequency",
+    "9963802": "White Balance Temperature",
+    "9963803": "Sharpness",
+    "9963804": "Backlight Compensation",
+    "10094849": "Exposure, Auto",
+    "10094850": "Exposure (Absolute)",
+    "10094851": "Exposure, Auto Priority"
+  }
+}
