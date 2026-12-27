@@ -58,7 +58,7 @@ jobs:
               if curl -fs -m 5 http://127.0.0.1:18796/api/state | python3 -m json.tool > /dev/null; then ok=1; break; fi
               sleep 0.5
             done
-            kill "$pid"; wait "$pid" || true
+            kill "$pid" 2>/dev/null || true; wait "$pid" || true
             [ "$ok" = 1 ] || { echo "::error::$f does not answer"; cat "$data/log"; exit 1; }
             echo "$f: OK"
           done
