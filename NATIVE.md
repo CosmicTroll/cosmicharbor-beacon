@@ -113,6 +113,12 @@ Try it on the PC, without the printer (`sudo apt install qemu-user-static`):
 qemu-mipsel-static scripts/oc-camera-tuner --data-dir /tmp/tuner --port 8796
 ```
 
+### On GitHub
+
+`.github/workflows/build.yml` runs on every push and pull request: it checks that the SHA-256 above is the one of the
+included binary, builds the sources with Zig, and starts both binaries with qemu. The Zig build is an artifact of the run;
+nothing is committed. If you change the binary, update its SHA-256 here too.
+
 ## Credits
 
 Idea, starting values and views: CosmicHarbor, author of Live Camera Tuner. C version: pappicio.

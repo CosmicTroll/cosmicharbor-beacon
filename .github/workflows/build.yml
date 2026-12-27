@@ -1,0 +1,70 @@
+name: Build
+
+# Checks that the C sources build cleanly and that the binary in scripts/ is the one described in NATIVE.md.
+# This build uses Zig (musl); the binary in scripts/ is made with the Ingenic toolchain (glibc), so the two files differ.
+# Nothing is committed: the Zig build is an artifact of the run.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zig:
+    runs-on: ubuntu-24.04        # 26.04 has no qemu-user-static package
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The included binary is the one of NATIVE.md
+        run: |
+          sum="$(sha256sum scripts/oc-camera-tuner | cut -d ' ' -f 1)"
+          echo "scripts/oc-camera-tuner: $sum"
+          grep -q "$sum" NATIVE.md || { echo "::error::SHA-256 not in NATIVE.md: update it together with the binary"; exit 1; }
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-user-static
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q ziglang==0.17.1
+
+      - name: Build with Zig
+        run: |
+          mkdir -p build
+          make zig TARGET=build/oc-camera-tuner ZIG="$RUNNER_TEMP/venv/bin/python -m ziglang" \
+            CFLAGS="-Os -std=gnu99 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -pthread"
+          sha256sum build/oc-camera-tuner
+
+      - name: Both binaries are for the Creator 5
+        run: |
+          for f in scripts/oc-camera-tuner build/oc-camera-tuner; do
+            flags="$(readelf -h "$f" | grep Flags)"
+            echo "$f $flags"
+            case "$flags" in *nan2008*mips32r2*) ;; *) echo "::error::$f: not nan2008 / mips32r2"; exit 1 ;; esac
+          done
+
+      - name: Both start and answer (qemu)
+        run: |
+          for f in scripts/oc-camera-tuner build/oc-camera-tuner; do
+            data="$(mktemp -d)"
+            qemu-mipsel-static "$f" --data-dir "$data" --port 18796 > "$data/log" 2>&1 &
+            pid=$!
+            ok=0
+            for _ in $(seq 20); do
+              if curl -fs -m 5 http://127.0.0.1:18796/api/state | python3 -m json.tool > /dev/null; then ok=1; break; fi
+              sleep 0.5
+            done
+            kill "$pid"; wait "$pid" || true
+            [ "$ok" = 1 ] || { echo "::error::$f does not answer"; cat "$data/log"; exit 1; }
+            echo "$f: OK"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oc-camera-tuner-zig
+          path: build/oc-camera-tuner
+          if-no-files-found: error
