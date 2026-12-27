@@ -52,9 +52,31 @@ No system file is changed: `30-camera.sh` stays as it is.
 ## Build
 
 The binary is included in `scripts/`: build it only if you change the C sources in `src/`. The web page
-(`web/index.html`) needs no build. Two ways, same result in `scripts/oc-camera-tuner`.
+(`web/index.html`) needs no build. Two ways, both make `scripts/oc-camera-tuner`: a static binary that needs nothing else on
+the printer. With Zig (musl) it is about 200 KB, with the Ingenic toolchain (glibc) about 710 KB.
 
-### With Zig (used for the included binary)
+The included one is built from the sources of this repository with the **Ingenic toolchain r6.0.0** (GCC 12.1, static glibc):
+729264 bytes. To check that the file on the printer or in your copy is the same one:
+
+```sh
+sha256sum scripts/oc-camera-tuner
+# 508c8a6da0655463943733bab1809af9faf4e0875e13f0b24705468e695ce1b1
+```
+
+### With the Ingenic toolchain (used for the included binary)
+
+```sh
+make clean && make CROSS_COMPILE=/path/to/mips-xburst2-linux-gnu-
+```
+
+Ingenic downloads (public account of the manufacturer):
+
+- Toolchain: `ftp://ingenic_public:BFdg2f9B12@ftp.ingenic.com.cn/Ingenic-MIPS-Toolchain/releases/ingenic-mips-toolchain-r6.0.0`
+- Buildroot: `ftp://ingenic_public:BFdg2f9B12@ftp.ingenic.com.cn/DevSupport/buildroot/00_buildroot-2020.02.x_dl-20221222`
+
+Buildroot is not needed for this plugin: it is here for those who want to build other software for the Creator.
+
+### With Zig
 
 No toolchain to download: [Zig](https://ziglang.org) is also a C cross compiler and brings its own libc (musl).
 On any PC with Linux, Python 3 and `make`:
@@ -77,7 +99,9 @@ python3 -m ziglang cc -target mipsel-linux-musleabihf -mcpu=mips32r2+nan2008+fp6
   refuses the binary.**
 - `-static`: nothing else to install on the printer.
 
-Check the result, it must say `nan2008` and `mips32r2`:
+### Check the result
+
+It must say `nan2008` and `mips32r2`:
 
 ```sh
 readelf -h scripts/oc-camera-tuner | grep Flags      # 0x70001405, noreorder, cpic, nan2008, o32, mips32r2
@@ -88,19 +112,6 @@ Try it on the PC, without the printer (`sudo apt install qemu-user-static`):
 ```sh
 qemu-mipsel-static scripts/oc-camera-tuner --data-dir /tmp/tuner --port 8796
 ```
-
-### With the Ingenic toolchain
-
-```sh
-make clean && make CROSS_COMPILE=/path/to/mips-xburst2-linux-gnu-
-```
-
-Ingenic downloads (public account of the manufacturer):
-
-- Toolchain: `ftp://ingenic_public:BFdg2f9B12@ftp.ingenic.com.cn/Ingenic-MIPS-Toolchain/releases/ingenic-mips-toolchain-r6.0.0`
-- Buildroot: `ftp://ingenic_public:BFdg2f9B12@ftp.ingenic.com.cn/DevSupport/buildroot/00_buildroot-2020.02.x_dl-20221222`
-
-Buildroot is not needed for this plugin: it is here for those who want to build other software for the Creator.
 
 ## Credits
 

@@ -8,6 +8,7 @@
     "models": ["Creator5", "Creator5Pro"],
     "modes": ["soc", "sbc"]
   },
+  "install_on": "printer",
   "startup": [
     {
       "name": "oc-camera-tuner",
