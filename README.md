@@ -4,6 +4,9 @@ A standalone, zero-dependency **V4L2 live camera sensor tuning plugin** and opti
 
 > **Optional companion plugin & licensing note:** This repository is an **optional, standalone companion** to OpenCreator. It contains **no OpenCreator core code** and **no `sep-ai` code or binaries**. Because V4L2 controls adjust the raw hardware camera sensor on `/dev/video0`, Fluidd, timelapse snapshots, and any other camera consumer benefit automatically—without touching `sep-ai`.
 
+
+> **Native C version:** this repository can also be installed as an OpenCreator plugin, with no Python running and no change to `30-camera.sh`: `oc-plugin install https://github.com/CosmicTroll/opencreator-camera-tuner-plugin`, page on port `8796`. See [NATIVE.md](NATIVE.md). Use one version or the other.
+
 ---
 
 ## Why This Exists
