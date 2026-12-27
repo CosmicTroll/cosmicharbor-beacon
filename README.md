@@ -159,6 +159,7 @@ Pass `--purge` to also delete `/usr/data/opencreator/klipper/config/camera_contr
 ## Credits & Companion Docs
 
 - **Author:** CosmicHarbor / CosmicTroll
+- **Native C plugin port:** [pappicio](https://github.com/pappicio) (PR #2)
 - **Companion field guide:** `CosmicTroll/Creator-5-Pro---OpenCreator`
 - **Plugin catalog target:** `unofficial` section of `FlashForge-C5-Modding-Group/plugin-catalog` (see [`CATALOG_ENTRY.md`](CATALOG_ENTRY.md))
 
