@@ -4,6 +4,10 @@
   "author": "CosmicHarbor",
   "version": "0.2.0",
   "description": "Live camera controls for the Creator 5, native C: exposure, white balance, anti-flicker, brightness and more while the stream runs. Profiles written again at boot, light meter, saved views, optional Elgato Key Light. Web page on port 8796.",
+  "requires": {
+    "models": ["Creator5", "Creator5Pro"],
+    "modes": ["soc", "sbc"]
+  },
   "startup": [
     {
       "name": "oc-camera-tuner",
