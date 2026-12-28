@@ -34,6 +34,7 @@ a.btn:hover{color:var(--txt)}
   </div>
   <div class="bar">
     <span class="title" data-t="label"></span>
+    <button type="button" id="rotate" title="">↻ 90°</button>
     <button type="button" id="refresh" data-t="refresh"></button>
     <a class="btn" id="full" href="/" target="_blank" rel="noopener"><span data-t="open"></span> ↗</a>
   </div>
@@ -42,17 +43,27 @@ a.btn:hover{color:var(--txt)}
 "use strict";
 const $=id=>document.getElementById(id);
 const T={
-en:{label:"Printer screen (read-only)",refresh:"Refresh",open:"Open full tuner",
+en:{label:"Printer screen (read-only)",refresh:"Refresh",rotate:"Rotate",open:"Open full tuner",
 ok:"Screen connected",bad:"Screen unavailable",noscr:"Screen mirror unavailable"},
-it:{label:"Schermo stampante (sola lettura)",refresh:"Aggiorna",open:"Apri tuner completo",
+it:{label:"Schermo stampante (sola lettura)",refresh:"Aggiorna",rotate:"Ruota",open:"Apri tuner completo",
 ok:"Schermo collegato",bad:"Schermo non disponibile",noscr:"Mirror schermo non disponibile"}};
 
-let L="en",pollT=null,errCount=0,inFlight=false;
+const ROTS=[90,180,270,0],ROT_KEY="oc-screen-rot";
+let L="en",rot=90,pollT=null,errCount=0,inFlight=false;
+try{
+  const saved=parseInt(localStorage.getItem(ROT_KEY)||"",10);
+  if(ROTS.includes(saved))rot=saved;
+}catch(e){}
 const t=k=>T[L][k];
+function applyRot(){
+  const b=$("rotate");
+  b.textContent="\u21bb "+rot+"\u00b0";
+  b.title=t("rotate")+" ("+rot+"\u00b0)"}
 function applyLang(){
   document.documentElement.lang=L;
   document.querySelectorAll("[data-t]").forEach(e=>e.textContent=t(e.dataset.t));
-  $("noscr").textContent=t("noscr")}
+  $("noscr").textContent=t("noscr");
+  applyRot()}
 function setStatus(ok){
   const dot=$("dot");
   dot.className=ok?"ok":"bad";
@@ -74,9 +85,16 @@ function loadFrame(){
     inFlight=false;errCount++;
     setStatus(false);
     schedule(Math.min(10000,1500*Math.pow(2,Math.min(errCount-1,3))))};
-  img.src="/screen/frame?"+Date.now()}
+  img.src="/screen/frame?rot="+rot+"&t="+Date.now()}
 function stopPoll(){
   clearTimeout(pollT);pollT=null}
+$("rotate").onclick=()=>{
+  rot=ROTS[(ROTS.indexOf(rot)+1)%ROTS.length];
+  try{localStorage.setItem(ROT_KEY,String(rot))}catch(e){}
+  applyRot();
+  clearTimeout(pollT);pollT=null;
+  errCount=0;
+  loadFrame()};
 $("refresh").onclick=()=>{
   clearTimeout(pollT);pollT=null;
   errCount=0;
