@@ -18,6 +18,8 @@ button:hover:not(:disabled){border-color:var(--acc)}
 button:disabled{opacity:.45;cursor:default}
 button.pri{background:var(--acc);border-color:var(--acc);color:#111;font-weight:600}
 button.on{border-color:var(--acc);color:var(--acc)}
+a.btn{font:inherit;color:var(--txt);background:#232a35;border:1px solid var(--line);border-radius:6px;padding:6px 9px;text-decoration:none;display:inline-flex;align-items:center;gap:4px}
+a.btn:hover{border-color:var(--acc)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px;padding:14px;max-width:1500px;margin:auto;align-items:start}
 .left{position:sticky;top:14px}
@@ -110,6 +112,19 @@ label.row{flex-wrap:nowrap}label.row input{flex:none}
       <form class="row" id="f_lamp"><input type="text" id="l_host" data-p="l_host" data-a="l_host"><input type="number" id="l_port" min="1" max="65535" style="width:86px" data-a="l_port"><button data-t="connect"></button><button type="button" id="l_off" data-t="l_off" hidden></button></form>
     </div>
     <div class="card">
+      <h2 data-t="scr_h"></h2>
+      <div class="row" style="margin-bottom:8px">
+        <span class="badge" id="scr_mode"></span>
+        <span class="mut small" id="scr_dev"></span>
+      </div>
+      <label class="row" style="margin-bottom:10px"><input type="checkbox" id="scr_touch"><span data-t="scr_toggle"></span></label>
+      <div class="row">
+        <a class="btn" href="/screen" target="_blank" rel="noopener"><span data-t="scr_open"></span> ↗</a>
+        <a class="btn" href="/embed" target="_blank" rel="noopener"><span data-t="emb_open"></span> ↗</a>
+      </div>
+      <div class="mut small" id="scr_hint" style="margin-top:8px"></div>
+    </div>
+    <div class="card">
       <h2 data-t="other"></h2>
       <div class="row"><label class="row"><span data-t="port"></span><input type="number" id="port" min="1" max="65535" style="width:90px"></label>
       <button id="b_imp" data-t="import"></button><input type="file" id="file" accept=".json,application/json" hidden></div>
@@ -139,7 +154,10 @@ h_exp:(ms,s)=>ms+" ms. Con luci che sfarfallano restano pulite "+s+" (multipli d
 reset:"Riporta al valore di fabbrica",saved:"Profilo salvato",applied:"Profilo applicato",deleted:"Profilo eliminato",imported:"Profilo importato",set:"Impostazioni salvate",
 q_del:n=>"Eliminare il profilo \""+n+"\"?",q_over:n=>"Il profilo \""+n+"\" esiste già. Lo sovrascrivo?",badfile:"Questo file non contiene regolazioni della camera",
 rejected:n=>"La camera ha rifiutato: "+n,fail:"Operazione non riuscita: ",offline:"Il plugin non risponde",needname:"Scrivi un nome per il profilo",
-nostream:"Stream non disponibile. Controlla la porta in Altro.",peeking:"Profilo salvato",lang:"Lingua",none:"Nessuna regolazione disponibile"},
+nostream:"Stream non disponibile. Controlla la porta in Altro.",peeking:"Profilo salvato",lang:"Lingua",none:"Nessuna regolazione disponibile",
+scr_h:"Schermo stampante",scr_ro:"Sola lettura",scr_tx:"Tocco attivo",scr_toggle:"Consenti tocco remoto (goodix-ts / evdev)",
+scr_ok:p=>"Touch: disponibile ("+p+")",scr_no:"Touch: non rilevato",scr_open:"Apri /screen",emb_open:"Apri /embed",
+scr_hint:u=>"Pannello Fluidd/Mainsail: "+u},
 en:{peek:"Hold: saved profile",grid:"Grid",stock:"Hold: factory values",peek_s:"Factory values",fit:"Zoom 1:1",shot:"Save photo",
 first_layer:"First layer",prime_tower:"Prime tower",back_left:"Back left corner",tool_docks:"Tool docks",v_save:"Save view",v_del:"Delete view",v_name:"View name (an existing one is updated)",v_zoom:"First zoom the picture on the area you need",
 lamp:"Elgato Key Light (optional)",l_on:"On",l_off:"Off",l_b:"Brightness",l_k:"Colour",l_warm:"Warm",l_day:"Daylight",l_bright:"Bright",l_host:"Lamp IP",l_port:"Lamp port",connect:"Connect",l_none:"If you have this Wi-Fi lamp near the printer, type its IP to control it from here.",l_ok:"Lamp connected. To remove it, empty the IP and press Connect.",l_no:e=>"The lamp is not answering ("+e+").",hist:"Brightness, from dark (left) to light (right)",
@@ -157,7 +175,10 @@ h_exp:(ms,s)=>ms+" ms. With flickering lights these stay clean: "+s+" (multiples
 reset:"Back to the factory value",saved:"Profile saved",applied:"Profile applied",deleted:"Profile deleted",imported:"Profile imported",set:"Settings saved",
 q_del:n=>"Delete the profile \""+n+"\"?",q_over:n=>"The profile \""+n+"\" already exists. Overwrite it?",badfile:"This file has no camera controls in it",
 rejected:n=>"The camera refused: "+n,fail:"Failed: ",offline:"The plugin is not answering",needname:"Type a name for the profile",
-nostream:"Stream not available. Check the port under Other.",peeking:"Saved profile",lang:"Language",none:"No controls available"}};
+nostream:"Stream not available. Check the port under Other.",peeking:"Saved profile",lang:"Language",none:"No controls available",
+scr_h:"Printer screen",scr_ro:"Read-only",scr_tx:"Touch active",scr_toggle:"Allow remote touch (goodix-ts / evdev)",
+scr_ok:p=>"Touch: available ("+p+")",scr_no:"Touch: not found",scr_open:"Open /screen",emb_open:"Open /embed",
+scr_hint:u=>"Fluidd/Mainsail panel: "+u}};
 const NAMES={9963776:"Luminosità",9963777:"Contrasto",9963778:"Saturazione",9963779:"Tinta",9963788:"Bianco automatico",9963792:"Gamma",9963795:"Guadagno",9963800:"Frequenza di rete (anti-sfarfallio)",9963802:"Temperatura del bianco (K)",9963803:"Nitidezza",9963804:"Compensazione controluce",10094849:"Modalità esposizione",10094850:"Esposizione",10094851:"Fotogrammi variabili",10094858:"Messa a fuoco",10094860:"Messa a fuoco automatica"};
 const MENU_IT={9963800:{0:"Spento"},10094849:{0:"Automatica",1:"Manuale",2:"Priorità tempi",3:"Automatica (diaframma fisso)"}};
 /* exposure first, then white, then the rest */
@@ -249,7 +270,7 @@ function render(){
   $("b_peek").disabled=!prof()||!S.camera;$("b_stock").disabled=!S.camera;viewsUI();lampUI();$("f_save").querySelector("button").disabled=!S.camera;
   const pr=$("presets");pr.textContent="";
   for(const k of["p_sharp","p_dark","p_auto","p_def"]){const x=el("button",{textContent:t(k),disabled:!S.camera});x.onclick=()=>k==="p_def"?act("/api/reset",{}):act("/api/set",{controls:preset(k)});pr.append(x)}
-  $("nocam").textContent=t("nostream");}
+  $("nocam").textContent=t("nostream");screenUI()}
 /* starting values measured by CosmicHarbor on the Creator camera (05a3:9230); the mains setting is never touched */
 function preset(k){
   const h=half(),P={
@@ -299,6 +320,24 @@ function viewsUI(){const b=$("views"),V=S.config.views;b.textContent="";if(!V[vs
   if(vsel){const d=el("button",{textContent:t("v_del")});d.onclick=()=>{const w={...V};delete w[vsel];vsel="";z=1;place();act("/api/config",{views:w},t("set"))};b.append(d)}}
 const center=()=>({x:(view.clientWidth/2-x)/z/view.clientWidth,y:(view.clientHeight/2-y)/z/view.clientHeight});
 function x_y(cx,cy){x=view.clientWidth*(.5-cx*z);y=view.clientHeight*(.5-cy*z);place()}
+
+/* printer screen status card */
+let scrSt=null;
+function screenUI(){
+  const on=!!(scrSt?scrSt.enabled:(S&&S.config&&S.config.screen_touch));
+  const avail=scrSt?!!scrSt.available:(S?!!S.screen_touch_available:false);
+  const proto=scrSt&&scrSt.protocol?scrSt.protocol:"none";
+  const m=$("scr_mode");m.textContent=t(on?"scr_tx":"scr_ro");m.className="badge"+(on?" ok":"");
+  $("scr_dev").textContent=avail?t("scr_ok",proto):t("scr_no");
+  const cb=$("scr_touch");if(document.activeElement!==cb)cb.checked=on;cb.disabled=!on&&!avail;
+  $("scr_hint").textContent=t("scr_hint",location.origin+"/embed")}
+async function refreshScreenStatus(){
+  if(document.hidden)return;
+  try{const r=await fetch("/screen/status",{cache:"no-store"});if(r.ok){scrSt=await r.json();screenUI()}}catch(e){}}
+$("scr_touch").onchange=async e=>{
+  const next=e.target.checked;
+  await act("/api/config",{screen_touch:next},t("set"));
+  refreshScreenStatus()};
 
 /* Elgato lamp, through the plugin */
 let lamp=null,lq=null,lbusy=false;
@@ -369,7 +408,7 @@ async function refresh(force){if(!force&&(document.hidden||sending||peek||Date.n
   catch(e){if(force)toast(e.message,1);if(S){S.camera=false;S.camera_error=e.message;render()}}}
 (async()=>{L=(navigator.language||"en").toLowerCase().startsWith("it")?"it":"en";
   while(!S){await refresh(1);if(!S)await new Promise(r=>setTimeout(r,3000))}
-  stream();meter();if(S.config.light_host)lampGo({});setInterval(refresh,5000)})();
+  stream();meter();refreshScreenStatus();if(S.config.light_host)lampGo({});setInterval(()=>{refresh();refreshScreenStatus()},5000)})();
 </script>
 </body>
 </html>
