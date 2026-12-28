@@ -48,7 +48,8 @@ static const char *FB_DEV = "/dev/fb0";
 static char ROOT[512], CFG_PATH[600], WEB_FILE[600], EMBED_FILE[600], SCREEN_FILE[600];
 
 /* {"language","camera_port","reapply","active","profiles":{name:{"id":value}},
- *  "views":{name:{"zoom","x","y"}}, "light_host","light_port","screen_touch","touch_rot"} */
+ *  "views":{name:{"zoom","x","y"}}, "light_host","light_port","screen_touch","touch_rot",
+ *  "touch_swap_xy","touch_flip_x","touch_flip_y","touch_max_x","touch_max_y"} */
 static Json *CFG;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;   /* guards CFG, conns, recheck_at, fps_cache_* */
 static int conns;
@@ -69,6 +70,7 @@ static double mono(void)
 
 static int valid_port(long long p) { return p >= 1 && p <= 65535; }
 static int valid_rot(long long r) { return r == 0 || r == 90 || r == 180 || r == 270; }
+static int valid_touch_max(long long m) { return m >= 0 && m <= 65535; }
 
 static int valid_name(const char *s)
 {
@@ -183,6 +185,20 @@ static void cfg_load(void)
     port = 0;
     if (j && j->t == J_OBJ && (p = jget(j, "touch_rot")) && (jto_int(p, &port) || !valid_rot(port))) port = 0;
     jset(CFG, "touch_rot", jint(port));
+    /* Creator 5 Pro goodix-ts reports landscape bounds (800x480) via EVIOCGABS
+     * while emitting portrait events (X: 0..480, Y: 0..800). */
+    p = j && j->t == J_OBJ ? jget(j, "touch_swap_xy") : NULL;
+    jset(CFG, "touch_swap_xy", jbool(p ? jtruthy(p) : 1));
+    p = j && j->t == J_OBJ ? jget(j, "touch_flip_x") : NULL;
+    jset(CFG, "touch_flip_x", jbool(p ? jtruthy(p) : 1));
+    p = j && j->t == J_OBJ ? jget(j, "touch_flip_y") : NULL;
+    jset(CFG, "touch_flip_y", jbool(p ? jtruthy(p) : 1));
+    port = 0;
+    if (j && j->t == J_OBJ && (p = jget(j, "touch_max_x")) && (jto_int(p, &port) || !valid_touch_max(port))) port = 0;
+    jset(CFG, "touch_max_x", jint(port));
+    port = 0;
+    if (j && j->t == J_OBJ && (p = jget(j, "touch_max_y")) && (jto_int(p, &port) || !valid_touch_max(port))) port = 0;
+    jset(CFG, "touch_max_y", jint(port));
     json_free(j);
 }
 
@@ -762,19 +778,56 @@ static int touch_available(void)
     return touch_discover(&d) == 0;
 }
 
-/* Inverse-maps normalized displayed image coords (u, v in [0, 1]) back to native hardware axis coords.
- * Matches fb_encode_bmp() CW rotation:
- *   rot 0:   dx = x,            dy = y             => nx = u,     ny = v
- *   rot 90:  dx = yres - 1 - y, dy = x             => nx = v,     ny = 1 - u
- *   rot 180: dx = xres - 1 - x, dy = yres - 1 - y  => nx = 1 - u, ny = 1 - v
- *   rot 270: dx = y,            dy = xres - 1 - x  => nx = 1 - v, ny = u
+/* Resolves effective axis bounds for touch injection.
+ * When cfg_max_x / cfg_max_y are 0 (auto) and swap_xy is enabled while EVIOCGABS
+ * reports landscape bounds (max_x > max_y), swap the bounds to match portrait raw events
+ * (e.g. Creator 5 Pro goodix-ts reports 0..800 x 0..480 but emits 0..480 x 0..800).
+ */
+static void touch_effective_bounds(int32_t dev_min_x, int32_t dev_max_x,
+                                   int32_t dev_min_y, int32_t dev_max_y,
+                                   int swap_xy,
+                                   int32_t cfg_max_x, int32_t cfg_max_y,
+                                   int32_t *out_min_x, int32_t *out_max_x,
+                                   int32_t *out_min_y, int32_t *out_max_y)
+{
+    int32_t min_x = dev_min_x, max_x = dev_max_x;
+    int32_t min_y = dev_min_y, max_y = dev_max_y;
+
+    if (cfg_max_x > 0 && cfg_max_y > 0) {
+        min_x = 0;
+        max_x = cfg_max_x;
+        min_y = 0;
+        max_y = cfg_max_y;
+    } else {
+        if (swap_xy && (max_x - min_x) > (max_y - min_y)) {
+            int32_t tmin = min_x, tmax = max_x;
+            min_x = min_y;
+            max_x = max_y;
+            min_y = tmin;
+            max_y = tmax;
+        }
+        if (cfg_max_x > 0) { min_x = 0; max_x = cfg_max_x; }
+        if (cfg_max_y > 0) { min_y = 0; max_y = cfg_max_y; }
+    }
+
+    *out_min_x = min_x;
+    *out_max_x = max_x;
+    *out_min_y = min_y;
+    *out_max_y = max_y;
+}
+
+/* Inverse-maps normalized displayed image coords (u, v in [0, 1]) to raw touch axis coords.
+ * Pipeline: rot -> swap_xy -> flip_x -> flip_y -> scale to [min, max].
+ * With Creator 5 Pro defaults (rot=0, swap_xy=1, flip_x=1, flip_y=1, bounds 480x800):
+ *   X = (1.0 - v) * 480, Y = (1.0 - u) * 800
  */
 static void screen_touch_map(double u, double v, int rot,
+                             int swap_xy, int flip_x, int flip_y,
                              int32_t min_x, int32_t max_x,
                              int32_t min_y, int32_t max_y,
                              int32_t *out_x, int32_t *out_y)
 {
-    double nx, ny;
+    double nx, ny, t;
     if (!isfinite(u)) u = 0.0;
     if (!isfinite(v)) v = 0.0;
     u = fmin(1.0, fmax(0.0, u));
@@ -793,6 +846,14 @@ static void screen_touch_map(double u, double v, int rot,
         nx = u;
         ny = v;
     }
+
+    if (swap_xy) {
+        t = nx;
+        nx = ny;
+        ny = t;
+    }
+    if (flip_x) nx = 1.0 - nx;
+    if (flip_y) ny = 1.0 - ny;
 
     *out_x = min_x + (int32_t)llround(nx * (double)(max_x - min_x));
     *out_y = min_y + (int32_t)llround(ny * (double)(max_y - min_y));
@@ -845,14 +906,19 @@ static void touch_release_if_active(void)
 
 static void reply_screen_status(int fd)
 {
-    int enabled, avail;
-    long long trot = 0;
+    int enabled, avail, swap_xy, flip_x, flip_y;
+    long long trot = 0, tmax_x = 0, tmax_y = 0;
     TouchDev d;
     Json *out = jobj();
 
     pthread_mutex_lock(&mu);
     enabled = jtruthy(jget(CFG, "screen_touch"));
     if (jto_int(jget(CFG, "touch_rot"), &trot) || !valid_rot(trot)) trot = 0;
+    swap_xy = jget(CFG, "touch_swap_xy") ? jtruthy(jget(CFG, "touch_swap_xy")) : 1;
+    flip_x = jget(CFG, "touch_flip_x") ? jtruthy(jget(CFG, "touch_flip_x")) : 1;
+    flip_y = jget(CFG, "touch_flip_y") ? jtruthy(jget(CFG, "touch_flip_y")) : 1;
+    if (jto_int(jget(CFG, "touch_max_x"), &tmax_x) || !valid_touch_max(tmax_x)) tmax_x = 0;
+    if (jto_int(jget(CFG, "touch_max_y"), &tmax_y) || !valid_touch_max(tmax_y)) tmax_y = 0;
     pthread_mutex_unlock(&mu);
 
     avail = (touch_discover(&d) == 0);
@@ -860,6 +926,11 @@ static void reply_screen_status(int fd)
     jset(out, "available", jbool(avail));
     jset(out, "protocol", jstr(avail ? (d.has_mt ? "mt" : "st") : "none"));
     jset(out, "touch_rot", jint(trot));
+    jset(out, "touch_swap_xy", jbool(swap_xy));
+    jset(out, "touch_flip_x", jbool(flip_x));
+    jset(out, "touch_flip_y", jbool(flip_y));
+    jset(out, "touch_max_x", jint(tmax_x));
+    jset(out, "touch_max_y", jint(tmax_y));
     reply_json(fd, 200, out);
 }
 
@@ -878,14 +949,22 @@ static void handle_screen_touch(int fd, const Json *j)
     const Json *jx, *jy;
     double x = 0.0, y = 0.0, now;
     int enabled, def_touch_rot = 0, rot, err = 0;
-    long long cfg_trot = 0;
-    int32_t px, py;
+    int def_swap_xy = 1, def_flip_x = 1, def_flip_y = 1;
+    int swap_xy, flip_x, flip_y;
+    long long cfg_trot = 0, cfg_max_x = 0, cfg_max_y = 0;
+    int32_t emin_x, emax_x, emin_y, emax_y, px, py;
+    const Json *jb;
     Json *out;
 
     pthread_mutex_lock(&mu);
     enabled = jtruthy(jget(CFG, "screen_touch"));
     if (!jto_int(jget(CFG, "touch_rot"), &cfg_trot) && valid_rot(cfg_trot))
         def_touch_rot = (int)cfg_trot;
+    def_swap_xy = jget(CFG, "touch_swap_xy") ? jtruthy(jget(CFG, "touch_swap_xy")) : 1;
+    def_flip_x = jget(CFG, "touch_flip_x") ? jtruthy(jget(CFG, "touch_flip_x")) : 1;
+    def_flip_y = jget(CFG, "touch_flip_y") ? jtruthy(jget(CFG, "touch_flip_y")) : 1;
+    if (jto_int(jget(CFG, "touch_max_x"), &cfg_max_x) || !valid_touch_max(cfg_max_x)) cfg_max_x = 0;
+    if (jto_int(jget(CFG, "touch_max_y"), &cfg_max_y) || !valid_touch_max(cfg_max_y)) cfg_max_y = 0;
     pthread_mutex_unlock(&mu);
 
     if (!enabled) {
@@ -921,6 +1000,12 @@ static void handle_screen_touch(int fd, const Json *j)
         return;
     }
     rot = parse_touch_rot(j, def_touch_rot);
+    jb = jget(j, "touch_swap_xy");
+    swap_xy = jb ? jtruthy(jb) : def_swap_xy;
+    jb = jget(j, "touch_flip_x");
+    flip_x = jb ? jtruthy(jb) : def_flip_x;
+    jb = jget(j, "touch_flip_y");
+    flip_y = jb ? jtruthy(jb) : def_flip_y;
     now = mono();
 
     pthread_mutex_lock(&touch_mu);
@@ -957,9 +1042,12 @@ static void handle_screen_touch(int fd, const Json *j)
         }
     }
 
-    screen_touch_map(x, y, rot,
-                     touch_cur.min_x, touch_cur.max_x,
-                     touch_cur.min_y, touch_cur.max_y,
+    touch_effective_bounds(touch_cur.min_x, touch_cur.max_x,
+                           touch_cur.min_y, touch_cur.max_y,
+                           swap_xy, (int32_t)cfg_max_x, (int32_t)cfg_max_y,
+                           &emin_x, &emax_x, &emin_y, &emax_y);
+    screen_touch_map(x, y, rot, swap_xy, flip_x, flip_y,
+                     emin_x, emax_x, emin_y, emax_y,
                      &px, &py);
 
     if (touch_cur.has_mt) {
@@ -1151,6 +1239,11 @@ static void post(Req *q)
         if ((x = jget(j, "camera_port")) && !jto_int(x, &port) && valid_port(port)) jset(CFG, "camera_port", jint(port));
         if ((x = jget(j, "reapply"))) jset(CFG, "reapply", jbool(jtruthy(x)));
         if ((x = jget(j, "touch_rot")) && !jto_int(x, &port) && valid_rot(port)) jset(CFG, "touch_rot", jint(port));
+        if ((x = jget(j, "touch_swap_xy"))) jset(CFG, "touch_swap_xy", jbool(jtruthy(x)));
+        if ((x = jget(j, "touch_flip_x"))) jset(CFG, "touch_flip_x", jbool(jtruthy(x)));
+        if ((x = jget(j, "touch_flip_y"))) jset(CFG, "touch_flip_y", jbool(jtruthy(x)));
+        if ((x = jget(j, "touch_max_x")) && !jto_int(x, &port) && valid_touch_max(port)) jset(CFG, "touch_max_x", jint(port));
+        if ((x = jget(j, "touch_max_y")) && !jto_int(x, &port) && valid_touch_max(port)) jset(CFG, "touch_max_y", jint(port));
         if ((x = jget(j, "screen_touch"))) jset(CFG, "screen_touch", jbool(jtruthy(x)));
         if (cfg_save()) bad = 2;
         if (x && !jtruthy(x)) { pthread_mutex_unlock(&mu); touch_release_if_active(); }

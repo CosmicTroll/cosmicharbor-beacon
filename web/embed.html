@@ -389,7 +389,7 @@ function imgCoords(ev){
   if(u<0||u>1||v<0||v>1)return null;
   return{x:Math.min(1,Math.max(0,u)),y:Math.min(1,Math.max(0,v))}}
 function sendTouch(action,pt){
-  const body=action==="up"?{action:"up"}:{action,x:pt.x,y:pt.y,touch_rot:touchRot};
+  const body=action==="up"?{action:"up"}:{action,x:pt.x,y:pt.y};
   fetch("/screen/touch",{
     method:"POST",
     headers:{"Content-Type":"application/json"},
