@@ -431,7 +431,8 @@ static unsigned char fb_chan(uint32_t px, uint32_t off, uint32_t len)
     return (unsigned char)((v * 255U + (mask / 2U)) / mask);
 }
 
-/* Encodes a 16-bpp (RGB565) or 32-bpp (XRGB8888/BGRA) framebuffer slice as a 24-bit bottom-up BMP. */
+/* Encodes a 16-bpp (RGB565) or 32-bpp (XRGB8888/BGRA) framebuffer slice as a 24-bit bottom-up BMP.
+ * rot: clockwise rotation in degrees (0, 90, 180, or 270; any other value defaults to 90). */
 static unsigned char *fb_encode_bmp(const unsigned char *fb, size_t fb_len,
                                     uint32_t xres, uint32_t yres,
                                     uint32_t xoff, uint32_t yoff,
@@ -439,9 +440,9 @@ static unsigned char *fb_encode_bmp(const unsigned char *fb, size_t fb_len,
                                     const struct fb_bitfield *rf,
                                     const struct fb_bitfield *gf,
                                     const struct fb_bitfield *bf,
-                                    size_t *out_len)
+                                    int rot, size_t *out_len)
 {
-    uint32_t bytes_pp, row_bytes, y, x;
+    uint32_t bytes_pp, dst_w, dst_h, row_bytes, y, x;
     uint32_t r_off, r_len, g_off, g_len, b_off, b_len;
     size_t img_size, total;
     unsigned char *bmp;
@@ -449,6 +450,7 @@ static unsigned char *fb_encode_bmp(const unsigned char *fb, size_t fb_len,
 
     if (!fb || !out_len || xres == 0 || yres == 0 || xres > 4096 || yres > 4096) return NULL;
     if (bpp != 16 && bpp != 32) return NULL;
+    if (rot != 0 && rot != 90 && rot != 180 && rot != 270) rot = 90;
     bytes_pp = bpp / 8U;
     if (line_len == 0) return NULL;
     need = (uint64_t)(yoff + yres - 1U) * line_len + (uint64_t)(xoff + xres) * bytes_pp;
@@ -469,8 +471,10 @@ static unsigned char *fb_encode_bmp(const unsigned char *fb, size_t fb_len,
         b_off = 0;  b_len = 8;
     }
 
-    row_bytes = (xres * 3U + 3U) & ~3U;
-    img_size = (size_t)row_bytes * yres;
+    dst_w = (rot == 90 || rot == 270) ? yres : xres;
+    dst_h = (rot == 90 || rot == 270) ? xres : yres;
+    row_bytes = (dst_w * 3U + 3U) & ~3U;
+    img_size = (size_t)row_bytes * dst_h;
     total = 54U + img_size;
     bmp = malloc(total);
     if (!bmp) return NULL;
@@ -481,41 +485,74 @@ static unsigned char *fb_encode_bmp(const unsigned char *fb, size_t fb_len,
     put_le32(bmp + 2, (uint32_t)total);
     put_le32(bmp + 10, 54U);
     put_le32(bmp + 14, 40U);
-    put_le32(bmp + 18, xres);
-    put_le32(bmp + 22, yres);
+    put_le32(bmp + 18, dst_w);
+    put_le32(bmp + 22, dst_h);
     put_le16(bmp + 26, 1U);
     put_le16(bmp + 28, 24U);
     put_le32(bmp + 34, (uint32_t)img_size);
 
     for (y = 0; y < yres; y++) {
         const unsigned char *src = fb + (size_t)(yoff + y) * line_len + (size_t)xoff * bytes_pp;
-        unsigned char *dst = bmp + 54U + (size_t)(yres - 1U - y) * row_bytes;
-        if (bytes_pp == 4) {
-            for (x = 0; x < xres; x++) {
-                uint32_t px;
+        for (x = 0; x < xres; x++) {
+            uint32_t px, dx, dy;
+            unsigned char *p;
+            if (bytes_pp == 4) {
                 memcpy(&px, src + (size_t)x * 4U, 4);
-                dst[x * 3U + 0] = fb_chan(px, b_off, b_len);
-                dst[x * 3U + 1] = fb_chan(px, g_off, g_len);
-                dst[x * 3U + 2] = fb_chan(px, r_off, r_len);
+            } else {
+                uint16_t px16;
+                memcpy(&px16, src + (size_t)x * 2U, 2);
+                px = px16;
             }
-        } else {
-            for (x = 0; x < xres; x++) {
-                uint16_t px;
-                memcpy(&px, src + (size_t)x * 2U, 2);
-                dst[x * 3U + 0] = fb_chan(px, b_off, b_len);
-                dst[x * 3U + 1] = fb_chan(px, g_off, g_len);
-                dst[x * 3U + 2] = fb_chan(px, r_off, r_len);
+            if (rot == 90) {
+                dx = yres - 1U - y;
+                dy = x;
+            } else if (rot == 180) {
+                dx = xres - 1U - x;
+                dy = yres - 1U - y;
+            } else if (rot == 270) {
+                dx = y;
+                dy = xres - 1U - x;
+            } else {
+                dx = x;
+                dy = y;
             }
+            p = bmp + 54U + (size_t)(dst_h - 1U - dy) * row_bytes + (size_t)dx * 3U;
+            p[0] = fb_chan(px, b_off, b_len);
+            p[1] = fb_chan(px, g_off, g_len);
+            p[2] = fb_chan(px, r_off, r_len);
         }
-        if (row_bytes > xres * 3U)
-            memset(dst + (size_t)xres * 3U, 0, row_bytes - xres * 3U);
+    }
+    if (row_bytes > dst_w * 3U) {
+        uint32_t dy;
+        for (dy = 0; dy < dst_h; dy++)
+            memset(bmp + 54U + (size_t)dy * row_bytes + (size_t)dst_w * 3U, 0, row_bytes - dst_w * 3U);
     }
 
     *out_len = total;
     return bmp;
 }
 
-static void reply_screen_frame(int fd)
+static int parse_screen_rot(const char *qs)
+{
+    const char *p = qs;
+    while (p && *p) {
+        if (!strncmp(p, "rot=", 4)) {
+            const char *v = p + 4;
+            const char *end = strchr(v, '&');
+            size_t len = end ? (size_t)(end - v) : strlen(v);
+            if (len == 1 && v[0] == '0') return 0;
+            if (len == 2 && !strncmp(v, "90", 2)) return 90;
+            if (len == 3 && !strncmp(v, "180", 3)) return 180;
+            if (len == 3 && !strncmp(v, "270", 3)) return 270;
+            return 90;
+        }
+        p = strchr(p, '&');
+        if (p) p++;
+    }
+    return 90;
+}
+
+static void reply_screen_frame(int fd, int rot)
 {
     struct fb_var_screeninfo vi;
     struct fb_fix_screeninfo fi;
@@ -543,7 +580,7 @@ static void reply_screen_frame(int fd)
     bmp = fb_encode_bmp((const unsigned char *)map, fi.smem_len,
                         vi.xres, vi.yres, vi.xoffset, vi.yoffset,
                         fi.line_length, vi.bits_per_pixel,
-                        &vi.red, &vi.green, &vi.blue, &bmp_len);
+                        &vi.red, &vi.green, &vi.blue, rot, &bmp_len);
     munmap(map, fi.smem_len);
     close(fbfd);
 
@@ -720,7 +757,8 @@ static void post(Req *q)
 static void handle(Req *q)
 {
     char *s = strchr(q->path, '?');
-    if (s) *s = 0;
+    const char *qs = "";
+    if (s) { *s = 0; qs = s + 1; }
     if (!strcmp(q->method, "GET")) {
         if (!strcmp(q->path, "/") || !strcmp(q->path, "/index.html")) {
             size_t n;
@@ -744,7 +782,7 @@ static void handle(Req *q)
                              "Content-Security-Policy: frame-ancestors *\r\n", t, n);
             else reply_err(q->fd, 404, "page missing");
             free(t);
-        } else if (!strcmp(q->path, "/screen/frame")) reply_screen_frame(q->fd);
+        } else if (!strcmp(q->path, "/screen/frame")) reply_screen_frame(q->fd, parse_screen_rot(qs));
         else if (!strcmp(q->path, "/api/fps")) reply_fps(q->fd);
         else if (!strcmp(q->path, "/api/state")) reply_state(q->fd, NULL);
         else if (!strcmp(q->path, "/api/light")) light(q->fd, NULL);
