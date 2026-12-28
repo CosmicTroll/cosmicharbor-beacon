@@ -15,6 +15,7 @@ body{margin:0;padding:8px;background:var(--bg);color:var(--txt);font:12.5px/1.35
 #nocam{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:12px;color:var(--mut);font-size:12px;background:#000c}
 #dot{position:absolute;left:7px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--mut);box-shadow:0 0 0 2px #0009}
 #dot.ok{background:var(--ok)}#dot.bad{background:var(--bad)}
+#fps{position:absolute;right:7px;bottom:7px;padding:1px 6px;border-radius:999px;background:#000b;border:1px solid #ffffff26;color:#e6e9ee;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;pointer-events:none}
 .bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 select,button,a.btn{font:inherit;color:var(--txt);background:#232a35;border:1px solid var(--line);border-radius:6px;padding:4px 8px;text-decoration:none;white-space:nowrap}
 select{background:var(--in);flex:1;min-width:110px;max-width:100%}
@@ -45,6 +46,7 @@ a.btn:hover{color:var(--txt)}
   <div id="view">
     <img id="cam" alt="" draggable="false">
     <span id="dot"></span>
+    <span id="fps" hidden></span>
     <div id="nocam" hidden></div>
   </div>
   <div class="bar">
@@ -94,7 +96,9 @@ cam_ok:"Camera collegata",cam_no:"Camera assente",nostream:"Stream non disponibi
 offline:"Il plugin non risponde",fail:"Errore: ",rejected:n=>"Rifiutato: "+n}};
 
 let S=null,L="en",lamp=null,busyUntil=0,sending=false,lbusy=false,lq=null;
-let frameT=null,frameErr=0,frameInFlight=false,stateT=null,lampT=null,toastT=null;
+let frameT=null,frameErr=0,frameInFlight=false,stateT=null,lampT=null,fpsT=null,toastT=null;
+let useMjpeg=true;
+const noVideo=new URLSearchParams(location.search).get("novideo")==="1";
 const pend={};
 const t=(k,...a)=>{const v=T[L][k];return typeof v==="function"?v(...a):v};
 const byId=id=>S&&S.controls?S.controls.find(c=>c.id===id):null;
@@ -221,11 +225,30 @@ $("l_warm").onclick=()=>lampGo({on:1,brightness:40,kelvin:3200});
 $("l_day").onclick=()=>lampGo({on:1,brightness:65,kelvin:5200});
 $("l_bright").onclick=()=>lampGo({on:1,brightness:100,kelvin:5600});
 
-/* /frame polling with exponential backoff and zero polling when hidden */
-const cam=$("cam");
-function scheduleFrame(ms){clearTimeout(frameT);frameT=null;if(!document.hidden)frameT=setTimeout(loadFrame,ms)}
+/* Live MJPEG stream with automatic /frame fallback and zero load when hidden */
+const cam=$("cam"),fpsEl=$("fps");
+if(noVideo)$("view").hidden=true;
+function mjpegUrl(){
+  const p=(S&&S.config&&(S.config.stream_port||S.config.camera_port))||8080;
+  return `http://${window.location.hostname}:${p}/?action=stream`}
+function stopVideo(){
+  clearTimeout(frameT);frameT=null;
+  frameInFlight=false;
+  cam.onload=null;cam.onerror=null;
+  cam.removeAttribute("src")}
+function startVideo(){
+  if(noVideo||document.hidden)return;
+  if(useMjpeg){
+    cam.onload=()=>{frameErr=0;$("nocam").hidden=true};
+    cam.onerror=()=>{
+      if(document.hidden||!useMjpeg)return;
+      useMjpeg=false;cam.onload=null;cam.onerror=null;
+      $("nocam").hidden=false;scheduleFrame(250)};
+    cam.src=mjpegUrl();
+  }else loadFrame()}
+function scheduleFrame(ms){clearTimeout(frameT);frameT=null;if(!noVideo&&!document.hidden)frameT=setTimeout(loadFrame,ms)}
 function loadFrame(){
-  if(document.hidden||frameInFlight)return;
+  if(noVideo||document.hidden||frameInFlight)return;
   frameInFlight=true;
   const img=new Image();
   img.onload=()=>{
@@ -237,6 +260,15 @@ function loadFrame(){
     $("nocam").hidden=false;
     scheduleFrame(Math.min(10000,1500*Math.pow(2,Math.min(frameErr-1,3))))};
   img.src="/frame?"+Date.now()}
+async function refreshFps(){
+  if(noVideo||document.hidden)return;
+  try{
+    const j=await api("/api/fps");
+    if(j&&j.ok&&typeof j.fps==="number"){
+      const v=Number.isInteger(j.fps)?j.fps:j.fps.toFixed(1);
+      fpsEl.textContent="fps: "+v;fpsEl.hidden=false;
+    }else fpsEl.hidden=true;
+  }catch(e){fpsEl.hidden=true}}
 async function refreshState(force){
   if(!force&&(document.hidden||sending||Date.now()<busyUntil))return;
   try{
@@ -246,11 +278,15 @@ async function refreshState(force){
 function startTimers(){
   stopTimers();
   if(document.hidden)return;
-  loadFrame();
+  if(!noVideo){
+    useMjpeg=true;startVideo();
+    refreshFps();
+    fpsT=setInterval(refreshFps,2000)}
   stateT=setInterval(()=>refreshState(0),8000);
   lampT=setInterval(()=>{if(S&&S.config.light_host)lampGo(null)},15000)}
 function stopTimers(){
-  clearTimeout(frameT);frameT=null;
+  stopVideo();
+  clearInterval(fpsT);fpsT=null;
   clearInterval(stateT);stateT=null;
   clearInterval(lampT);lampT=null}
 document.addEventListener("visibilitychange",()=>{
