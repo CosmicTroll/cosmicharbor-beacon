@@ -107,7 +107,7 @@ label.row{flex-wrap:nowrap}label.row input{flex:none}
         <div class="row" id="l_pre"></div>
       </div>
       <div class="mut small" id="l_st" style="margin:8px 0"></div>
-      <form class="row" id="f_lamp"><input type="text" id="l_host" data-p="l_host" data-a="l_host"><input type="number" id="l_port" min="1" max="65535" style="width:86px" data-a="l_port"><button data-t="connect"></button></form>
+      <form class="row" id="f_lamp"><input type="text" id="l_host" data-p="l_host" data-a="l_host"><input type="number" id="l_port" min="1" max="65535" style="width:86px" data-a="l_port"><button data-t="connect"></button><button type="button" id="l_off" data-t="l_off" hidden></button></form>
     </div>
     <div class="card">
       <h2 data-t="other"></h2>
@@ -124,7 +124,7 @@ const MAINS=9963800,EXPA=10094849,EXP=10094850,PRIO=10094851,WBA=9963788,WBT=996
 const T={
 it:{peek:"Tieni premuto: profilo salvato",grid:"Griglia",stock:"Tieni premuto: di fabbrica",peek_s:"Valori di fabbrica",fit:"Zoom 1:1",shot:"Salva foto",
 first_layer:"Primo layer",prime_tower:"Torre di spurgo",back_left:"Angolo dietro a sinistra",tool_docks:"Parcheggio tool",v_save:"Salva vista",v_del:"Elimina vista",v_name:"Nome della vista (se esiste già viene aggiornata)",v_zoom:"Prima ingrandisci l'immagine sulla zona che ti serve",
-lamp:"Luce Elgato Key Light (facoltativa)",l_on:"Accesa",l_b:"Luminosità",l_k:"Colore",l_warm:"Calda",l_day:"Giorno",l_bright:"Forte",l_host:"IP della lampada",l_port:"Porta della lampada",connect:"Collega",l_none:"Se hai questa lampada Wi-Fi vicino alla stampante, scrivi il suo IP per comandarla da qui.",l_ok:"Lampada collegata. Per toglierla svuota l'IP e premi Collega.",l_no:e=>"La lampada non risponde ("+e+").",hist:"Luminosità, dallo scuro (sinistra) al chiaro (destra)",
+lamp:"Luce Elgato Key Light (facoltativa)",l_on:"Accesa",l_off:"Spegni",l_b:"Luminosità",l_k:"Colore",l_warm:"Calda",l_day:"Giorno",l_bright:"Forte",l_host:"IP della lampada",l_port:"Porta della lampada",connect:"Collega",l_none:"Se hai questa lampada Wi-Fi vicino alla stampante, scrivi il suo IP per comandarla da qui.",l_ok:"Lampada collegata. Per toglierla svuota l'IP e premi Collega.",l_no:e=>"La lampada non risponde ("+e+").",hist:"Luminosità, dallo scuro (sinistra) al chiaro (destra)",
 profiles:"Profili",save:"Salva",pname:"Nome del profilo",reapply:"Riscrivi il profilo attivo all'avvio e quando la camera si ricollega",
 start:"Punti di partenza",start_h:"Provano i valori sulla camera senza salvare nulla. L'esposizione segue la rete a 50 o 60 Hz scelta sotto.",
 controls:"Regolazioni",other:"Altro",port:"Porta dello stream",import:"Importa profilo",
@@ -142,7 +142,7 @@ rejected:n=>"La camera ha rifiutato: "+n,fail:"Operazione non riuscita: ",offlin
 nostream:"Stream non disponibile. Controlla la porta in Altro.",peeking:"Profilo salvato",lang:"Lingua",none:"Nessuna regolazione disponibile"},
 en:{peek:"Hold: saved profile",grid:"Grid",stock:"Hold: factory values",peek_s:"Factory values",fit:"Zoom 1:1",shot:"Save photo",
 first_layer:"First layer",prime_tower:"Prime tower",back_left:"Back left corner",tool_docks:"Tool docks",v_save:"Save view",v_del:"Delete view",v_name:"View name (an existing one is updated)",v_zoom:"First zoom the picture on the area you need",
-lamp:"Elgato Key Light (optional)",l_on:"On",l_b:"Brightness",l_k:"Colour",l_warm:"Warm",l_day:"Daylight",l_bright:"Bright",l_host:"Lamp IP",l_port:"Lamp port",connect:"Connect",l_none:"If you have this Wi-Fi lamp near the printer, type its IP to control it from here.",l_ok:"Lamp connected. To remove it, empty the IP and press Connect.",l_no:e=>"The lamp is not answering ("+e+").",hist:"Brightness, from dark (left) to light (right)",
+lamp:"Elgato Key Light (optional)",l_on:"On",l_off:"Off",l_b:"Brightness",l_k:"Colour",l_warm:"Warm",l_day:"Daylight",l_bright:"Bright",l_host:"Lamp IP",l_port:"Lamp port",connect:"Connect",l_none:"If you have this Wi-Fi lamp near the printer, type its IP to control it from here.",l_ok:"Lamp connected. To remove it, empty the IP and press Connect.",l_no:e=>"The lamp is not answering ("+e+").",hist:"Brightness, from dark (left) to light (right)",
 profiles:"Profiles",save:"Save",pname:"Profile name",reapply:"Write the active profile again at boot and when the camera is reconnected",
 start:"Starting points",start_h:"They try the values on the camera and save nothing. Exposure follows the 50 or 60 Hz mains chosen below.",
 controls:"Controls",other:"Other",port:"Stream port",import:"Import profile",
@@ -306,13 +306,14 @@ async function lampGo(b){lq={...lq,...b};if(lbusy)return;lbusy=true;
   while(lq){const q=lq;lq=null;try{const r=await api("/api/light",Object.keys(q).length?q:undefined);if(!lq)lamp=r}catch(e){lamp={configured:true,reachable:false,error:e.message}}}
   lbusy=false;lampUI()}
 function lampUI(){const c=S.config;if(!$("f_lamp").contains(document.activeElement)){$("l_host").value=c.light_host;$("l_port").value=c.light_port}
-  const ok=!!(lamp&&lamp.reachable&&c.light_host);$("lamp").hidden=!ok;
+  const ok=!!(lamp&&lamp.reachable&&c.light_host);$("lamp").hidden=!ok;$("l_off").hidden=!ok;
   $("l_st").textContent=!c.light_host?t("l_none"):!lamp?"":ok?t("l_ok"):t("l_no",lamp.error||"?");
   if(ok&&!lbusy){$("l_on").checked=lamp.on;$("l_b").value=lamp.brightness;$("l_k").value=lamp.kelvin}
   $("l_bv").textContent=$("l_b").value+"%";$("l_kv").textContent=$("l_k").value+" K";
   const p=$("l_pre");p.textContent="";
   for(const[k,v]of[["l_warm",{on:1,brightness:40,kelvin:3200}],["l_day",{on:1,brightness:65,kelvin:5200}],["l_bright",{on:1,brightness:100,kelvin:5600}]]){const x=el("button",{textContent:t(k)});x.onclick=()=>lampGo(v);p.append(x)}}
 $("l_on").onchange=e=>lampGo({on:e.target.checked?1:0});
+$("l_off").onclick=()=>lampGo({on:0});
 $("l_b").oninput=e=>{$("l_bv").textContent=e.target.value+"%";lampGo({brightness:+e.target.value})};
 $("l_k").oninput=e=>{$("l_kv").textContent=e.target.value+" K";lampGo({kelvin:+e.target.value})};
 $("f_lamp").onsubmit=async e=>{e.preventDefault();document.activeElement.blur();lamp=null;

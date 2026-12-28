@@ -360,7 +360,10 @@ static void light(int fd, const Json *change)
         json_free(all);
     }
     snprintf(url, sizeof(url), "http://%s:%d/elgato/lights", host, (int)port);
-    if (http_request(body ? "PUT" : "GET", url, "Accept: application/json\r\nContent-Type: application/json\r\n", body, n, 3,
+    if (http_request(body ? "PUT" : "GET", url,
+                     body ? "Accept: application/json\r\nContent-Type: application/json\r\n"
+                          : "Accept: application/json\r\n",
+                     body, n, 3,
                      16384, &r))
         snprintf(why, sizeof(why), "%s", r.err);
     else {

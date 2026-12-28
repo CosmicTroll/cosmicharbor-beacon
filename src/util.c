@@ -549,7 +549,7 @@ int resolve_host_ip(const char *host, char *out, size_t outsz, int *is_v6)
     struct in6_addr a6;
     char *argv[4], *o = NULL, *save = NULL, *h, *ad, tmp[256];
     size_t ol;
-    struct hostent *he;
+    struct addrinfo hints, *res = NULL, *ai, *pick = NULL;
 
     if (!host || !*host)
         return -1;
@@ -590,11 +590,30 @@ int resolve_host_ip(const char *host, char *out, size_t outsz, int *is_v6)
         free(o);
     }
 
-    he = gethostbyname(host);
-    if (he && he->h_addrtype == AF_INET && he->h_addr_list[0]) {
-        inet_ntop(AF_INET, he->h_addr_list[0], out, (socklen_t)outsz);
-        if (is_v6) *is_v6 = 0;
-        return 0;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, NULL, &hints, &res) == 0) {
+        for (ai = res; ai; ai = ai->ai_next) {
+            if (ai->ai_family == AF_INET) {
+                pick = ai;
+                break;
+            }
+            if (!pick && ai->ai_family == AF_INET6)
+                pick = ai;
+        }
+        if (pick) {
+            if (pick->ai_family == AF_INET) {
+                inet_ntop(AF_INET, &((struct sockaddr_in *)pick->ai_addr)->sin_addr, out, (socklen_t)outsz);
+                if (is_v6) *is_v6 = 0;
+            } else {
+                inet_ntop(AF_INET6, &((struct sockaddr_in6 *)pick->ai_addr)->sin6_addr, out, (socklen_t)outsz);
+                if (is_v6) *is_v6 = 1;
+            }
+            freeaddrinfo(res);
+            return 0;
+        }
+        freeaddrinfo(res);
     }
     return -1;
 }
@@ -724,7 +743,7 @@ int http_request(const char *method, const char *url, const char *headers, const
     }
 
     sb_init(&req);
-    sb_addf(&req, "%s %s HTTP/1.0\r\nHost: %s%s%s:%d\r\nConnection: close\r\n", method, path, v6 ? "[" : "", hp,
+    sb_addf(&req, "%s %s HTTP/1.1\r\nHost: %s%s%s:%d\r\nConnection: close\r\n", method, path, v6 ? "[" : "", hp,
             v6 ? "]" : "", port);
     if (headers)
         sb_add(&req, headers);
@@ -753,16 +772,57 @@ int http_request(const char *method, const char *url, const char *headers, const
     sb_free(&req);
 
     sb_init(&resp);
-    while (now_ms() < deadline) {
-        n = recv(fd, buf, sizeof(buf), 0);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            break;
-        if (resp.n < max_body + 16384)
-            sb_addn(&resp, buf, (size_t)n);
-        else
-            break;
+    {
+        int got_hdr = 0, has_cl = 0;
+        size_t hdr_len_early = 0, max_resp = max_body + 16384;
+        unsigned long long content_len = 0;
+        while (now_ms() < deadline) {
+            n = recv(fd, buf, sizeof(buf), 0);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                break;
+            if (resp.n + (size_t)n <= max_resp) {
+                sb_addn(&resp, buf, (size_t)n);
+            } else {
+                size_t room = max_resp > resp.n ? max_resp - resp.n : 0;
+                if (room)
+                    sb_addn(&resp, buf, room);
+                break;
+            }
+            if (!got_hdr) {
+                char *he = strstr(resp.p, "\r\n\r\n");
+                if (he) {
+                    char saved = *he;
+                    char *line;
+                    got_hdr = 1;
+                    hdr_len_early = (size_t)(he - resp.p) + 4;
+                    *he = '\0';
+                    for (line = strstr(resp.p, "\r\n"); line; line = strstr(line + 2, "\r\n")) {
+                        if (strncasecmp(line + 2, "content-length:", 15) == 0) {
+                            const char *v = line + 2 + 15;
+                            char *endp = NULL;
+                            unsigned long long cl;
+                            while (*v == ' ' || *v == '\t')
+                                v++;
+                            if (isdigit((unsigned char)*v)) {
+                                errno = 0;
+                                cl = strtoull(v, &endp, 10);
+                                if (errno == 0 && endp != v) {
+                                    has_cl = 1;
+                                    content_len = cl;
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    *he = saved;
+                }
+            }
+            if (got_hdr && has_cl && resp.n >= hdr_len_early &&
+                (unsigned long long)(resp.n - hdr_len_early) >= content_len)
+                break;
+        }
     }
     close(fd);
 
