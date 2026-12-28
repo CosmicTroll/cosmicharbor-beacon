@@ -50,7 +50,7 @@ typedef struct {
     char ctype[128];
     char err[160];
 } HttpResp;
-/* HTTP/1.0 client, http:// only. Returns 0 if a response was received. */
+/* HTTP/1.1 client (Connection: close), http:// only. Returns 0 if a response was received. */
 int http_request(const char *method, const char *url, const char *headers, const char *body, size_t bodylen,
                  int timeout_s, size_t max_body, HttpResp *r);
 void http_resp_free(HttpResp *r);
