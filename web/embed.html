@@ -10,19 +10,34 @@
 [hidden]{display:none!important}
 body{margin:0;padding:8px;background:var(--bg);color:var(--txt);font:12.5px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 .wrap{display:flex;flex-direction:column;gap:8px;max-width:640px;margin:auto}
+.tabs{display:inline-flex;align-self:flex-start;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:2px;gap:2px}
+.tab{border:0;background:transparent;color:var(--mut);font-size:11.5px;font-weight:600;padding:4px 12px;border-radius:999px;cursor:pointer;line-height:1.2}
+.tab:hover:not(.active){color:var(--txt)}
+.tab.active{background:var(--acc);color:#12151a}
+.pane{display:flex;flex-direction:column;gap:8px}
 #view{position:relative;aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
 #cam{width:100%;height:100%;object-fit:contain;display:block;-webkit-user-drag:none}
 #nocam{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:12px;color:var(--mut);font-size:12px;background:#000c}
-#dot{position:absolute;left:7px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--mut);box-shadow:0 0 0 2px #0009}
-#dot.ok{background:var(--ok)}#dot.bad{background:var(--bad)}
+#dot,#sdot{position:absolute;left:7px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--mut);box-shadow:0 0 0 2px #0009}
+#dot.ok,#sdot.ok{background:var(--ok)}#dot.bad,#sdot.bad{background:var(--bad)}
 #fps{position:absolute;right:7px;bottom:7px;padding:1px 6px;border-radius:999px;background:#000b;border:1px solid #ffffff26;color:#e6e9ee;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;pointer-events:none}
+#sview{position:relative;aspect-ratio:5/3;background:#000;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
+#sview.touch-on{border-color:var(--acc);touch-action:none}
+#scr{width:100%;height:100%;object-fit:contain;display:block;-webkit-user-drag:none;user-select:none}
+#sview.touch-on #scr{touch-action:none;cursor:crosshair}
+#noscr{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:12px;color:var(--mut);font-size:12px;background:#000c}
+#smode{position:absolute;right:7px;top:7px;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:600;background:#12151acc;color:var(--mut);border:1px solid var(--line);pointer-events:none}
+#smode.on{color:#12151a;background:var(--acc);border-color:var(--acc)}
 .bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.stitle{color:var(--mut);font-size:11.5px;margin-right:auto}
 select,button,a.btn{font:inherit;color:var(--txt);background:#232a35;border:1px solid var(--line);border-radius:6px;padding:4px 8px;text-decoration:none;white-space:nowrap}
 select{background:var(--in);flex:1;min-width:110px;max-width:100%}
 button{cursor:pointer}
 button:hover:not(:disabled),a.btn:hover{border-color:var(--acc)}
 button:disabled,select:disabled{opacity:.45;cursor:default}
 button.on{border-color:var(--acc);color:var(--acc)}
+button.active{background:var(--acc);border-color:var(--acc);color:#12151a;font-weight:600}
+.tab:hover{border-color:transparent}
 a.btn{color:var(--mut);font-size:11.5px;display:inline-flex;align-items:center;gap:4px}
 a.btn:hover{color:var(--txt)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:1px}
@@ -43,40 +58,61 @@ a.btn:hover{color:var(--txt)}
 </head>
 <body>
 <div class="wrap">
-  <div id="view">
-    <img id="cam" alt="" draggable="false">
-    <span id="dot"></span>
-    <span id="fps" hidden></span>
-    <div id="nocam" hidden></div>
+  <div class="tabs" role="tablist">
+    <button type="button" class="tab active" id="tab_cam" role="tab" aria-selected="true" aria-controls="pane_cam" data-t="tabCam"></button>
+    <button type="button" class="tab" id="tab_scr" role="tab" aria-selected="false" aria-controls="pane_scr" data-t="tabScr"></button>
   </div>
-  <div class="bar">
-    <select id="prof" data-a="profile" disabled></select>
-    <a class="btn" id="full" href="/" target="_blank" rel="noopener"><span data-t="open"></span> ↗</a>
+  <div class="pane" id="pane_cam" role="tabpanel">
+    <div id="view">
+      <img id="cam" alt="" draggable="false">
+      <span id="dot"></span>
+      <span id="fps" hidden></span>
+      <div id="nocam" hidden></div>
+    </div>
+    <div class="bar">
+      <select id="prof" data-a="profile" disabled></select>
+      <a class="btn" id="full" href="/" target="_blank" rel="noopener"><span data-t="open"></span> ↗</a>
+    </div>
+    <div class="card" id="ctls" hidden>
+      <div class="ctl" id="row_exp" hidden>
+        <label for="s_exp" data-t="exp"></label>
+        <div class="v"><span class="val" id="v_exp"></span><button type="button" class="mini" id="b_expa"></button></div>
+        <input type="range" id="s_exp">
+      </div>
+      <div class="ctl" id="row_bri" hidden>
+        <label for="s_bri" data-t="bri"></label>
+        <div class="v"><span class="val" id="v_bri"></span></div>
+        <input type="range" id="s_bri">
+      </div>
+      <div class="ctl" id="row_wb" hidden>
+        <label for="s_wb" data-t="wb"></label>
+        <div class="v"><span class="val" id="v_wb"></span><button type="button" class="mini" id="b_wba"></button></div>
+        <input type="range" id="s_wb">
+      </div>
+    </div>
+    <div class="card" id="lamp" hidden>
+      <div class="lamp">
+        <span class="lbl" data-t="lamp"></span>
+        <button type="button" id="l_on"></button>
+        <button type="button" id="l_warm" data-t="l_warm"></button>
+        <button type="button" id="l_day" data-t="l_day"></button>
+        <button type="button" id="l_bright" data-t="l_bright"></button>
+      </div>
+    </div>
   </div>
-  <div class="card" id="ctls" hidden>
-    <div class="ctl" id="row_exp" hidden>
-      <label for="s_exp" data-t="exp"></label>
-      <div class="v"><span class="val" id="v_exp"></span><button type="button" class="mini" id="b_expa"></button></div>
-      <input type="range" id="s_exp">
+  <div class="pane" id="pane_scr" role="tabpanel" hidden>
+    <div id="sview">
+      <img id="scr" alt="" draggable="false">
+      <span id="sdot"></span>
+      <span id="smode"></span>
+      <div id="noscr" hidden></div>
     </div>
-    <div class="ctl" id="row_bri" hidden>
-      <label for="s_bri" data-t="bri"></label>
-      <div class="v"><span class="val" id="v_bri"></span></div>
-      <input type="range" id="s_bri">
-    </div>
-    <div class="ctl" id="row_wb" hidden>
-      <label for="s_wb" data-t="wb"></label>
-      <div class="v"><span class="val" id="v_wb"></span><button type="button" class="mini" id="b_wba"></button></div>
-      <input type="range" id="s_wb">
-    </div>
-  </div>
-  <div class="card" id="lamp" hidden>
-    <div class="lamp">
-      <span class="lbl" data-t="lamp"></span>
-      <button type="button" id="l_on"></button>
-      <button type="button" id="l_warm" data-t="l_warm"></button>
-      <button type="button" id="l_day" data-t="l_day"></button>
-      <button type="button" id="l_bright" data-t="l_bright"></button>
+    <div class="bar">
+      <span class="stitle" id="slabel"></span>
+      <button type="button" id="stouch" aria-pressed="false"></button>
+      <button type="button" id="srotate" title="">↻ 90°</button>
+      <button type="button" id="srefresh" data-t="refresh"></button>
+      <a class="btn" id="sfull" href="/screen" target="_blank" rel="noopener"><span data-t="openScr"></span> ↗</a>
     </div>
   </div>
 </div>
@@ -86,19 +122,44 @@ a.btn:hover{color:var(--txt)}
 const $=id=>document.getElementById(id);
 const BRI=9963776,WBA=9963788,WBT=9963802,EXPA=10094849,EXP=10094850;
 const T={
-en:{open:"Open full tuner",profile:"Profile",noprof:"No profiles",exp:"Exposure",bri:"Brightness",wb:"White balance",
-auto:"Auto",man:"Manual",lamp:"Key Light",l_on:"On",l_off:"Off",l_warm:"Warm",l_day:"Daylight",l_bright:"Bright",
+en:{tabCam:"Camera",tabScr:"Screen",open:"Open full tuner",openScr:"Full screen",profile:"Profile",noprof:"No profiles",
+exp:"Exposure",bri:"Brightness",wb:"White balance",auto:"Auto",man:"Manual",
+lamp:"Key Light",l_on:"On",l_off:"Off",l_warm:"Warm",l_day:"Daylight",l_bright:"Bright",
 cam_ok:"Camera connected",cam_no:"Camera missing",nostream:"Stream unavailable",applied:"Profile applied",
-offline:"Plugin not answering",fail:"Failed: ",rejected:n=>"Refused: "+n},
-it:{open:"Apri tuner completo",profile:"Profilo",noprof:"Nessun profilo",exp:"Esposizione",bri:"Luminosità",wb:"Bilanciamento bianco",
-auto:"Auto",man:"Manuale",lamp:"Key Light",l_on:"Accesa",l_off:"Spenta",l_warm:"Calda",l_day:"Giorno",l_bright:"Forte",
+offline:"Plugin not answering",fail:"Failed: ",rejected:n=>"Refused: "+n,
+labelRo:"Read-only",labelTx:"Touch active",modeRo:"Read-only",modeTx:"Touch active",
+touch:"Touch",touchHint:"Toggle remote touch input",noTouch:"Touchscreen not detected",
+refresh:"Refresh",rotate:"Rotate",scr_ok:"Screen connected",scr_no:"Screen unavailable",
+noscr:"Screen mirror unavailable",touchErr:"Could not update touch mode"},
+it:{tabCam:"Camera",tabScr:"Schermo",open:"Apri tuner completo",openScr:"Schermo intero",profile:"Profilo",noprof:"Nessun profilo",
+exp:"Esposizione",bri:"Luminosità",wb:"Bilanciamento bianco",auto:"Auto",man:"Manuale",
+lamp:"Key Light",l_on:"Accesa",l_off:"Spenta",l_warm:"Calda",l_day:"Giorno",l_bright:"Forte",
 cam_ok:"Camera collegata",cam_no:"Camera assente",nostream:"Stream non disponibile",applied:"Profilo applicato",
-offline:"Il plugin non risponde",fail:"Errore: ",rejected:n=>"Rifiutato: "+n}};
+offline:"Il plugin non risponde",fail:"Errore: ",rejected:n=>"Rifiutato: "+n,
+labelRo:"Sola lettura",labelTx:"Tocco attivo",modeRo:"Sola lettura",modeTx:"Tocco attivo",
+touch:"Tocco",touchHint:"Attiva o disattiva il tocco remoto",noTouch:"Touchscreen non rilevato",
+refresh:"Aggiorna",rotate:"Ruota",scr_ok:"Schermo collegato",scr_no:"Schermo non disponibile",
+noscr:"Mirror schermo non disponibile",touchErr:"Impossibile aggiornare la modalità tocco"}};
+
+const TAB_KEY="oc-embed-tab",ROTS=[90,180,270,0],ROT_KEY="oc-screen-rot",MOVE_MS=40;
+const qs=new URLSearchParams(location.search);
+const noVideo=qs.get("novideo")==="1";
+let tab="camera";
+const qTab=(qs.get("tab")||"").toLowerCase();
+if(qTab==="screen"||qTab==="camera")tab=qTab;
+else{try{const sv=localStorage.getItem(TAB_KEY);if(sv==="screen"||sv==="camera")tab=sv}catch(e){}}
 
 let S=null,L="en",lamp=null,busyUntil=0,sending=false,lbusy=false,lq=null;
 let frameT=null,frameErr=0,frameInFlight=false,stateT=null,lampT=null,fpsT=null,toastT=null;
 let useMjpeg=true;
-const noVideo=new URLSearchParams(location.search).get("novideo")==="1";
+let sRot=90,sPollT=null,sErr=0,sInFlight=false;
+let touchEnabled=false,touchAvail=true,touchBusy=false,touchRot=0;
+let activePtr=null,lastMoveAt=0;
+try{
+  const savedRot=parseInt(localStorage.getItem(ROT_KEY)||"",10);
+  if(ROTS.includes(savedRot))sRot=savedRot;
+}catch(e){}
+
 const pend={};
 const t=(k,...a)=>{const v=T[L][k];return typeof v==="function"?v(...a):v};
 const byId=id=>S&&S.controls?S.controls.find(c=>c.id===id):null;
@@ -132,17 +193,40 @@ function syncRange(s,c){
   if(+s.step!==c.step)s.step=c.step;
   if(document.activeElement!==s&&+s.value!==c.value)s.value=c.value;
   s.disabled=!!(c.inactive||c.read_only)}
+function applyScreenRot(){
+  const b=$("srotate");
+  b.textContent="\u21bb "+sRot+"\u00b0";
+  b.title=t("rotate")+" ("+sRot+"\u00b0)"}
+function applyTouchUI(){
+  const view=$("sview"),mode=$("smode"),btn=$("stouch"),on=!!touchEnabled;
+  view.classList.toggle("touch-on",on);
+  mode.textContent=t(on?"modeTx":"modeRo");
+  mode.className=on?"on":"";
+  $("slabel").textContent=t(on?"labelTx":"labelRo");
+  btn.textContent=t("touch")+": "+(on?"ON":"OFF");
+  btn.classList.toggle("active",on);
+  btn.setAttribute("aria-pressed",on?"true":"false");
+  btn.disabled=touchBusy||(!on&&!touchAvail);
+  btn.title=touchAvail?t("touchHint"):t("noTouch")}
+function applyLabels(){
+  document.documentElement.lang=L;
+  document.querySelectorAll("[data-t]").forEach(e=>e.textContent=t(e.dataset.t));
+  document.querySelectorAll("[data-a]").forEach(e=>e.setAttribute("aria-label",t(e.dataset.a)));
+  $("nocam").textContent=t("nostream");
+  $("noscr").textContent=t("noscr");
+  applyScreenRot();
+  applyTouchUI()}
 function render(){
   if(!S)return;
   const lg=S.config.language;
   L=lg==="auto"?((navigator.language||"en").toLowerCase().startsWith("it")?"it":"en"):lg;
-  document.documentElement.lang=L;
-  document.querySelectorAll("[data-t]").forEach(e=>e.textContent=t(e.dataset.t));
-  document.querySelectorAll("[data-a]").forEach(e=>e.setAttribute("aria-label",t(e.dataset.a)));
+  touchEnabled=!!(S.config&&S.config.screen_touch);
+  if(S.config&&ROTS.includes(S.config.touch_rot))touchRot=S.config.touch_rot;
+  if(typeof S.screen_touch_available==="boolean")touchAvail=S.screen_touch_available;
+  applyLabels();
   const dot=$("dot");
   dot.className=S.camera?"ok":"bad";
   dot.title=t(S.camera?"cam_ok":"cam_no");
-  $("nocam").textContent=t("nostream");
 
   /* profile dropdown */
   const ps=$("prof"),names=Object.keys(S.config.profiles||{});
@@ -225,7 +309,7 @@ $("l_warm").onclick=()=>lampGo({on:1,brightness:40,kelvin:3200});
 $("l_day").onclick=()=>lampGo({on:1,brightness:65,kelvin:5200});
 $("l_bright").onclick=()=>lampGo({on:1,brightness:100,kelvin:5600});
 
-/* Live MJPEG stream with automatic /frame fallback and zero load when hidden */
+/* Live MJPEG stream (Camera tab) */
 const cam=$("cam"),fpsEl=$("fps");
 if(noVideo)$("view").hidden=true;
 function mjpegUrl(){
@@ -235,40 +319,177 @@ function stopVideo(){
   clearTimeout(frameT);frameT=null;
   frameInFlight=false;
   cam.onload=null;cam.onerror=null;
-  cam.removeAttribute("src")}
+  cam.removeAttribute("src");
+  fpsEl.hidden=true}
 function startVideo(){
-  if(noVideo||document.hidden)return;
+  if(noVideo||document.hidden||tab!=="camera")return;
   if(useMjpeg){
     cam.onload=()=>{frameErr=0;$("nocam").hidden=true};
     cam.onerror=()=>{
-      if(document.hidden||!useMjpeg)return;
+      if(document.hidden||tab!=="camera"||!useMjpeg)return;
       useMjpeg=false;cam.onload=null;cam.onerror=null;
       $("nocam").hidden=false;scheduleFrame(250)};
     cam.src=mjpegUrl();
   }else loadFrame()}
-function scheduleFrame(ms){clearTimeout(frameT);frameT=null;if(!noVideo&&!document.hidden)frameT=setTimeout(loadFrame,ms)}
+function scheduleFrame(ms){clearTimeout(frameT);frameT=null;if(!noVideo&&!document.hidden&&tab==="camera")frameT=setTimeout(loadFrame,ms)}
 function loadFrame(){
-  if(noVideo||document.hidden||frameInFlight)return;
+  if(noVideo||document.hidden||tab!=="camera"||frameInFlight)return;
   frameInFlight=true;
   const img=new Image();
   img.onload=()=>{
     frameInFlight=false;frameErr=0;
-    cam.src=img.src;$("nocam").hidden=true;
-    scheduleFrame(1000)};
+    if(tab==="camera"){cam.src=img.src;$("nocam").hidden=true;scheduleFrame(1000)}};
   img.onerror=()=>{
     frameInFlight=false;frameErr++;
-    $("nocam").hidden=false;
-    scheduleFrame(Math.min(10000,1500*Math.pow(2,Math.min(frameErr-1,3))))};
+    if(tab==="camera"){$("nocam").hidden=false;scheduleFrame(Math.min(10000,1500*Math.pow(2,Math.min(frameErr-1,3))))}};
   img.src="/frame?"+Date.now()}
 async function refreshFps(){
-  if(noVideo||document.hidden)return;
+  if(noVideo||document.hidden||tab!=="camera")return;
   try{
     const j=await api("/api/fps");
+    if(tab!=="camera")return;
     if(j&&j.ok&&typeof j.fps==="number"){
       const v=Number.isInteger(j.fps)?j.fps:j.fps.toFixed(1);
       fpsEl.textContent="fps: "+v;fpsEl.hidden=false;
     }else fpsEl.hidden=true;
   }catch(e){fpsEl.hidden=true}}
+
+/* Screen mirror + touch (Screen tab) */
+const scr=$("scr");
+function setScreenStatus(ok){
+  const dot=$("sdot");
+  dot.className=ok?"ok":"bad";
+  dot.title=t(ok?"scr_ok":"scr_no");
+  $("noscr").hidden=!!ok}
+function stopScreenPoll(){
+  clearTimeout(sPollT);sPollT=null;
+  sInFlight=false}
+function scheduleScreen(ms){
+  clearTimeout(sPollT);sPollT=null;
+  if(!document.hidden&&tab==="screen")sPollT=setTimeout(loadScreenFrame,ms)}
+function loadScreenFrame(){
+  if(document.hidden||tab!=="screen"||sInFlight)return;
+  sInFlight=true;
+  const img=new Image();
+  img.onload=()=>{
+    sInFlight=false;sErr=0;
+    if(tab==="screen"){scr.src=img.src;setScreenStatus(true);scheduleScreen(1000)}};
+  img.onerror=()=>{
+    sInFlight=false;sErr++;
+    if(tab==="screen"){setScreenStatus(false);scheduleScreen(Math.min(10000,1500*Math.pow(2,Math.min(sErr-1,3))))}};
+  img.src="/screen/frame?rot="+sRot+"&t="+Date.now()}
+function imgCoords(ev){
+  const r=scr.getBoundingClientRect();
+  if(!r.width||!r.height||!scr.naturalWidth||!scr.naturalHeight)return null;
+  const ir=scr.naturalWidth/scr.naturalHeight,br=r.width/r.height;
+  let cw=r.width,ch=r.height,ox=0,oy=0;
+  if(ir>br){ch=r.width/ir;oy=(r.height-ch)/2}
+  else{cw=r.height*ir;ox=(r.width-cw)/2}
+  const u=(ev.clientX-r.left-ox)/cw,v=(ev.clientY-r.top-oy)/ch;
+  if(u<0||u>1||v<0||v>1)return null;
+  return{x:Math.min(1,Math.max(0,u)),y:Math.min(1,Math.max(0,v))}}
+function sendTouch(action,pt){
+  const body=action==="up"?{action:"up"}:{action,x:pt.x,y:pt.y,touch_rot:touchRot};
+  fetch("/screen/touch",{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(body),
+    keepalive:action==="up"
+  }).catch(()=>{})}
+function releaseActive(){
+  if(activePtr!==null){
+    activePtr=null;
+    sendTouch("up",null)}}
+scr.addEventListener("pointerdown",ev=>{
+  if(tab!=="screen"||!touchEnabled||ev.button!==0)return;
+  const pt=imgCoords(ev);
+  if(!pt)return;
+  ev.preventDefault();
+  activePtr=ev.pointerId;
+  lastMoveAt=performance.now();
+  try{scr.setPointerCapture(ev.pointerId)}catch(e){}
+  sendTouch("down",pt)});
+scr.addEventListener("pointermove",ev=>{
+  if(tab!=="screen"||!touchEnabled||activePtr!==ev.pointerId)return;
+  const now=performance.now();
+  if(now-lastMoveAt<MOVE_MS)return;
+  const pt=imgCoords(ev);
+  if(!pt)return;
+  ev.preventDefault();
+  lastMoveAt=now;
+  sendTouch("move",pt)});
+scr.addEventListener("pointerup",ev=>{if(activePtr===ev.pointerId)releaseActive()});
+scr.addEventListener("pointercancel",ev=>{if(activePtr===ev.pointerId)releaseActive()});
+scr.addEventListener("pointerleave",ev=>{if(activePtr===ev.pointerId)releaseActive()});
+$("stouch").onclick=async()=>{
+  if(touchBusy)return;
+  const next=!touchEnabled;
+  if(!next)releaseActive();
+  touchBusy=true;
+  applyTouchUI();
+  try{
+    const r=await fetch("/api/config",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({screen_touch:next})
+    });
+    if(r.ok){
+      const j=await r.json();
+      touchEnabled=!!(j&&j.config&&j.config.screen_touch);
+      if(j&&j.config&&ROTS.includes(j.config.touch_rot))touchRot=j.config.touch_rot;
+      if(typeof j.screen_touch_available==="boolean")touchAvail=j.screen_touch_available;
+    }else toast(t("touchErr"),1);
+  }catch(e){toast(t("touchErr"),1)}
+  finally{touchBusy=false;applyTouchUI()}};
+$("srotate").onclick=()=>{
+  releaseActive();
+  sRot=ROTS[(ROTS.indexOf(sRot)+1)%ROTS.length];
+  try{localStorage.setItem(ROT_KEY,String(sRot))}catch(e){}
+  applyScreenRot();
+  clearTimeout(sPollT);sPollT=null;
+  sErr=0;
+  loadScreenFrame()};
+$("srefresh").onclick=()=>{
+  clearTimeout(sPollT);sPollT=null;
+  sErr=0;
+  loadScreenFrame()};
+
+/* Tab switching and lifecycle */
+function applyTabUI(){
+  const isCam=tab==="camera";
+  $("tab_cam").classList.toggle("active",isCam);
+  $("tab_cam").setAttribute("aria-selected",isCam?"true":"false");
+  $("tab_scr").classList.toggle("active",!isCam);
+  $("tab_scr").setAttribute("aria-selected",!isCam?"true":"false");
+  $("pane_cam").hidden=!isCam;
+  $("pane_scr").hidden=isCam}
+function stopActiveMedia(){
+  releaseActive();
+  stopVideo();
+  stopScreenPoll();
+  clearInterval(fpsT);fpsT=null}
+function startActiveMedia(){
+  stopActiveMedia();
+  if(document.hidden)return;
+  if(tab==="camera"){
+    if(!noVideo){
+      useMjpeg=true;startVideo();
+      refreshFps();
+      fpsT=setInterval(refreshFps,2000)}
+  }else{
+    sErr=0;
+    loadScreenFrame()}}
+function setTab(next){
+  if(next!=="camera"&&next!=="screen")return;
+  if(next===tab)return;
+  if(tab==="screen")releaseActive();
+  tab=next;
+  try{localStorage.setItem(TAB_KEY,tab)}catch(e){}
+  applyTabUI();
+  startActiveMedia()}
+$("tab_cam").onclick=()=>setTab("camera");
+$("tab_scr").onclick=()=>setTab("screen");
+
 async function refreshState(force){
   if(!force&&(document.hidden||sending||Date.now()<busyUntil))return;
   try{
@@ -278,23 +499,21 @@ async function refreshState(force){
 function startTimers(){
   stopTimers();
   if(document.hidden)return;
-  if(!noVideo){
-    useMjpeg=true;startVideo();
-    refreshFps();
-    fpsT=setInterval(refreshFps,2000)}
+  startActiveMedia();
   stateT=setInterval(()=>refreshState(0),8000);
   lampT=setInterval(()=>{if(S&&S.config.light_host)lampGo(null)},15000)}
 function stopTimers(){
-  stopVideo();
-  clearInterval(fpsT);fpsT=null;
+  stopActiveMedia();
   clearInterval(stateT);stateT=null;
   clearInterval(lampT);lampT=null}
+window.addEventListener("blur",releaseActive);
 document.addEventListener("visibilitychange",()=>{
   if(document.hidden)stopTimers();
   else{refreshState(0);if(S&&S.config.light_host)lampGo(null);startTimers()}});
 (async()=>{
   L=(navigator.language||"en").toLowerCase().startsWith("it")?"it":"en";
-  $("nocam").textContent=t("nostream");
+  applyLabels();
+  applyTabUI();
   while(!S){
     await refreshState(1);
     if(!S)await new Promise(r=>setTimeout(r,3000))}

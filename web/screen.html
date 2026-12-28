@@ -64,7 +64,7 @@ err:"Impossibile aggiornare la modalità tocco"}};
 
 const ROTS=[90,180,270,0],ROT_KEY="oc-screen-rot",MOVE_MS=40;
 let L="en",rot=90,pollT=null,errCount=0,inFlight=false;
-let touchEnabled=false,touchAvail=true,touchBusy=false;
+let touchEnabled=false,touchAvail=true,touchBusy=false,touchRot=0;
 let activePtr=null,lastMoveAt=0;
 try{
   const saved=parseInt(localStorage.getItem(ROT_KEY)||"",10);
@@ -127,7 +127,7 @@ function imgCoords(ev){
   if(u<0||u>1||v<0||v>1)return null;
   return{x:Math.min(1,Math.max(0,u)),y:Math.min(1,Math.max(0,v))}}
 function sendTouch(action,pt){
-  const body=action==="up"?{action:"up"}:{action,x:pt.x,y:pt.y,rot};
+  const body=action==="up"?{action:"up"}:{action,x:pt.x,y:pt.y,touch_rot:touchRot};
   fetch("/screen/touch",{
     method:"POST",
     headers:{"Content-Type":"application/json"},
@@ -181,6 +181,7 @@ $("touch").onclick=async()=>{
     if(r.ok){
       const j=await r.json();
       touchEnabled=!!(j&&j.config&&j.config.screen_touch);
+      if(j&&j.config&&ROTS.includes(j.config.touch_rot))touchRot=j.config.touch_rot;
       if(typeof j.screen_touch_available==="boolean")touchAvail=j.screen_touch_available;
     }else{
       $("mode").title=t("err");
@@ -216,6 +217,7 @@ document.addEventListener("visibilitychange",()=>{
       const lg=j&&j.config&&j.config.language;
       if(lg==="it"||lg==="en")L=lg;
       touchEnabled=!!(j&&j.config&&j.config.screen_touch);
+      if(j&&j.config&&ROTS.includes(j.config.touch_rot))touchRot=j.config.touch_rot;
       if(typeof j.screen_touch_available==="boolean")touchAvail=j.screen_touch_available;
       applyLang()}
   }catch(e){}

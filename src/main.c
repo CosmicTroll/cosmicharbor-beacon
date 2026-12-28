@@ -48,7 +48,7 @@ static const char *FB_DEV = "/dev/fb0";
 static char ROOT[512], CFG_PATH[600], WEB_FILE[600], EMBED_FILE[600], SCREEN_FILE[600];
 
 /* {"language","camera_port","reapply","active","profiles":{name:{"id":value}},
- *  "views":{name:{"zoom","x","y"}}, "light_host","light_port","screen_touch"} */
+ *  "views":{name:{"zoom","x","y"}}, "light_host","light_port","screen_touch","touch_rot"} */
 static Json *CFG;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;   /* guards CFG, conns, recheck_at, fps_cache_* */
 static int conns;
@@ -68,6 +68,7 @@ static double mono(void)
 /* ------------------------------------------------------------------ settings */
 
 static int valid_port(long long p) { return p >= 1 && p <= 65535; }
+static int valid_rot(long long r) { return r == 0 || r == 90 || r == 180 || r == 270; }
 
 static int valid_name(const char *s)
 {
@@ -179,6 +180,9 @@ static void cfg_load(void)
     jset(CFG, "light_port", jint(port));
     p = j && j->t == J_OBJ ? jget(j, "screen_touch") : NULL;
     jset(CFG, "screen_touch", jbool(p ? jtruthy(p) : 0));
+    port = 0;
+    if (j && j->t == J_OBJ && (p = jget(j, "touch_rot")) && (jto_int(p, &port) || !valid_rot(port))) port = 0;
+    jset(CFG, "touch_rot", jint(port));
     json_free(j);
 }
 
@@ -842,27 +846,30 @@ static void touch_release_if_active(void)
 static void reply_screen_status(int fd)
 {
     int enabled, avail;
+    long long trot = 0;
     TouchDev d;
     Json *out = jobj();
 
     pthread_mutex_lock(&mu);
     enabled = jtruthy(jget(CFG, "screen_touch"));
+    if (jto_int(jget(CFG, "touch_rot"), &trot) || !valid_rot(trot)) trot = 0;
     pthread_mutex_unlock(&mu);
 
     avail = (touch_discover(&d) == 0);
     jset(out, "enabled", jbool(enabled));
     jset(out, "available", jbool(avail));
     jset(out, "protocol", jstr(avail ? (d.has_mt ? "mt" : "st") : "none"));
+    jset(out, "touch_rot", jint(trot));
     reply_json(fd, 200, out);
 }
 
-static int parse_touch_rot(const Json *j)
+static int parse_touch_rot(const Json *j, int def_rot)
 {
-    const Json *r = jget(j, "rot");
+    const Json *r = jget(j, "touch_rot");
     long long v;
-    if (!r || jto_int(r, &v)) return 90;
-    if (v == 0 || v == 90 || v == 180 || v == 270) return (int)v;
-    return 90;
+    if (!r || jto_int(r, &v)) return def_rot;
+    if (valid_rot(v)) return (int)v;
+    return def_rot;
 }
 
 static void handle_screen_touch(int fd, const Json *j)
@@ -870,12 +877,15 @@ static void handle_screen_touch(int fd, const Json *j)
     const char *action;
     const Json *jx, *jy;
     double x = 0.0, y = 0.0, now;
-    int enabled, rot, err = 0;
+    int enabled, def_touch_rot = 0, rot, err = 0;
+    long long cfg_trot = 0;
     int32_t px, py;
     Json *out;
 
     pthread_mutex_lock(&mu);
     enabled = jtruthy(jget(CFG, "screen_touch"));
+    if (!jto_int(jget(CFG, "touch_rot"), &cfg_trot) && valid_rot(cfg_trot))
+        def_touch_rot = (int)cfg_trot;
     pthread_mutex_unlock(&mu);
 
     if (!enabled) {
@@ -910,7 +920,7 @@ static void handle_screen_touch(int fd, const Json *j)
         reply_err(fd, 400, "invalid coordinates");
         return;
     }
-    rot = parse_touch_rot(j);
+    rot = parse_touch_rot(j, def_touch_rot);
     now = mono();
 
     pthread_mutex_lock(&touch_mu);
@@ -1140,6 +1150,7 @@ static void post(Req *q)
         if (!strcmp(l, "auto") || !strcmp(l, "it") || !strcmp(l, "en")) jset(CFG, "language", jstr(l));
         if ((x = jget(j, "camera_port")) && !jto_int(x, &port) && valid_port(port)) jset(CFG, "camera_port", jint(port));
         if ((x = jget(j, "reapply"))) jset(CFG, "reapply", jbool(jtruthy(x)));
+        if ((x = jget(j, "touch_rot")) && !jto_int(x, &port) && valid_rot(port)) jset(CFG, "touch_rot", jint(port));
         if ((x = jget(j, "screen_touch"))) jset(CFG, "screen_touch", jbool(jtruthy(x)));
         if (cfg_save()) bad = 2;
         if (x && !jtruthy(x)) { pthread_mutex_unlock(&mu); touch_release_if_active(); }
