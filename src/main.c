@@ -190,7 +190,7 @@ static void cfg_load(void)
     p = j && j->t == J_OBJ ? jget(j, "touch_swap_xy") : NULL;
     jset(CFG, "touch_swap_xy", jbool(p ? jtruthy(p) : 1));
     p = j && j->t == J_OBJ ? jget(j, "touch_flip_x") : NULL;
-    jset(CFG, "touch_flip_x", jbool(p ? jtruthy(p) : 1));
+    jset(CFG, "touch_flip_x", jbool(p ? jtruthy(p) : 0));
     p = j && j->t == J_OBJ ? jget(j, "touch_flip_y") : NULL;
     jset(CFG, "touch_flip_y", jbool(p ? jtruthy(p) : 1));
     port = 0;
@@ -818,8 +818,8 @@ static void touch_effective_bounds(int32_t dev_min_x, int32_t dev_max_x,
 
 /* Inverse-maps normalized displayed image coords (u, v in [0, 1]) to raw touch axis coords.
  * Pipeline: rot -> swap_xy -> flip_x -> flip_y -> scale to [min, max].
- * With Creator 5 Pro defaults (rot=0, swap_xy=1, flip_x=1, flip_y=1, bounds 480x800):
- *   X = (1.0 - v) * 480, Y = (1.0 - u) * 800
+ * With Creator 5 Pro defaults (rot=0, swap_xy=1, flip_x=0, flip_y=1, bounds 480x800):
+ *   X = v * 480, Y = (1.0 - u) * 800
  */
 static void screen_touch_map(double u, double v, int rot,
                              int swap_xy, int flip_x, int flip_y,
@@ -915,7 +915,7 @@ static void reply_screen_status(int fd)
     enabled = jtruthy(jget(CFG, "screen_touch"));
     if (jto_int(jget(CFG, "touch_rot"), &trot) || !valid_rot(trot)) trot = 0;
     swap_xy = jget(CFG, "touch_swap_xy") ? jtruthy(jget(CFG, "touch_swap_xy")) : 1;
-    flip_x = jget(CFG, "touch_flip_x") ? jtruthy(jget(CFG, "touch_flip_x")) : 1;
+    flip_x = jget(CFG, "touch_flip_x") ? jtruthy(jget(CFG, "touch_flip_x")) : 0;
     flip_y = jget(CFG, "touch_flip_y") ? jtruthy(jget(CFG, "touch_flip_y")) : 1;
     if (jto_int(jget(CFG, "touch_max_x"), &tmax_x) || !valid_touch_max(tmax_x)) tmax_x = 0;
     if (jto_int(jget(CFG, "touch_max_y"), &tmax_y) || !valid_touch_max(tmax_y)) tmax_y = 0;
@@ -949,7 +949,7 @@ static void handle_screen_touch(int fd, const Json *j)
     const Json *jx, *jy;
     double x = 0.0, y = 0.0, now;
     int enabled, def_touch_rot = 0, rot, err = 0;
-    int def_swap_xy = 1, def_flip_x = 1, def_flip_y = 1;
+    int def_swap_xy = 1, def_flip_x = 0, def_flip_y = 1;
     int swap_xy, flip_x, flip_y;
     long long cfg_trot = 0, cfg_max_x = 0, cfg_max_y = 0;
     int32_t emin_x, emax_x, emin_y, emax_y, px, py;
@@ -961,7 +961,7 @@ static void handle_screen_touch(int fd, const Json *j)
     if (!jto_int(jget(CFG, "touch_rot"), &cfg_trot) && valid_rot(cfg_trot))
         def_touch_rot = (int)cfg_trot;
     def_swap_xy = jget(CFG, "touch_swap_xy") ? jtruthy(jget(CFG, "touch_swap_xy")) : 1;
-    def_flip_x = jget(CFG, "touch_flip_x") ? jtruthy(jget(CFG, "touch_flip_x")) : 1;
+    def_flip_x = jget(CFG, "touch_flip_x") ? jtruthy(jget(CFG, "touch_flip_x")) : 0;
     def_flip_y = jget(CFG, "touch_flip_y") ? jtruthy(jget(CFG, "touch_flip_y")) : 1;
     if (jto_int(jget(CFG, "touch_max_x"), &cfg_max_x) || !valid_touch_max(cfg_max_x)) cfg_max_x = 0;
     if (jto_int(jget(CFG, "touch_max_y"), &cfg_max_y) || !valid_touch_max(cfg_max_y)) cfg_max_y = 0;
