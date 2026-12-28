@@ -36,7 +36,7 @@
 
 static const char *MODE_MARKER = "/usr/data/opencreator/tunneled/tunneled.sh";
 static const char *DEV = "/dev/video0";
-static char ROOT[512], CFG_PATH[600], WEB_FILE[600];
+static char ROOT[512], CFG_PATH[600], WEB_FILE[600], EMBED_FILE[600];
 
 /* {"language","camera_port","reapply","active","profiles":{name:{"id":value}},
  *  "views":{name:{"zoom","x","y"}}, "light_host","light_port"} */
@@ -259,15 +259,20 @@ static void send_all(int fd, const char *p, size_t n)
     }
 }
 
-static void reply(int fd, int code, const char *ctype, const char *body, size_t n)
+static void reply_hdr(int fd, int code, const char *ctype, const char *extra, const char *body, size_t n)
 {
-    char h[256];
+    char h[384];
     int k = snprintf(h, sizeof(h),
                      "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n"
-                     "X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
-                     code, code == 200 ? "OK" : "Error", ctype, n);
+                     "X-Content-Type-Options: nosniff\r\n%sConnection: close\r\n\r\n",
+                     code, code == 200 ? "OK" : "Error", ctype, n, extra ? extra : "");
     send_all(fd, h, (size_t)k);
     send_all(fd, body, n);
+}
+
+static void reply(int fd, int code, const char *ctype, const char *body, size_t n)
+{
+    reply_hdr(fd, code, ctype, NULL, body, n);
 }
 
 static void reply_json(int fd, int code, Json *j)
@@ -497,6 +502,14 @@ static void handle(Req *q)
             if (t) reply(q->fd, 200, "text/html; charset=utf-8", t, n);
             else reply_err(q->fd, 404, "page missing");
             free(t);
+        } else if (!strcmp(q->path, "/embed") || !strcmp(q->path, "/embed.html")) {
+            size_t n;
+            char *t = read_file(EMBED_FILE, &n, 1 << 20);
+            /* Allow LAN iframe embedding (Fluidd / Mainsail panels) without X-Frame-Options denial. */
+            if (t) reply_hdr(q->fd, 200, "text/html; charset=utf-8",
+                             "Content-Security-Policy: frame-ancestors *\r\n", t, n);
+            else reply_err(q->fd, 404, "page missing");
+            free(t);
         } else if (!strcmp(q->path, "/api/state")) reply_state(q->fd, NULL);
         else if (!strcmp(q->path, "/api/light")) light(q->fd, NULL);
         else if (!strcmp(q->path, "/frame")) frame(q->fd);
@@ -597,6 +610,7 @@ int main(int argc, char **argv)
     if ((s = strrchr(ROOT, '/'))) *s = 0;
     if ((s = strrchr(ROOT, '/'))) *s = 0;
     snprintf(WEB_FILE, sizeof(WEB_FILE), "%s/web/index.html", ROOT);
+    snprintf(EMBED_FILE, sizeof(EMBED_FILE), "%s/web/embed.html", ROOT);
     snprintf(CFG_PATH, sizeof(CFG_PATH), "%s/config.json", data);
     mkdir_p(data, 0755);
     log_open("/tmp/oc-camera-tuner.log");
