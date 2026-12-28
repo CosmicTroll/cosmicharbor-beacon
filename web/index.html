@@ -31,6 +31,9 @@ h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600}
 .badge.ok{border-color:var(--ok);color:var(--ok)}.badge.warn{border-color:var(--warn);color:var(--warn)}.badge.bad{border-color:var(--bad);color:var(--bad)}
 #view{position:relative;aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden;touch-action:pan-y;user-select:none}
 #view.z{touch-action:none;cursor:grab}
+#view.z.drag{cursor:grabbing}
+#zbadge{position:absolute;right:8px;top:8px;padding:2px 8px;border-radius:999px;background:#12151acc;border:1px solid var(--line);color:var(--txt);font:11.5px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;cursor:pointer;z-index:2}
+#zbadge:hover{border-color:var(--acc);color:var(--acc)}
 #cam{width:100%;height:100%;object-fit:contain;display:block;transform-origin:0 0;-webkit-user-drag:none}
 #gridov::after{content:"";position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px;background:linear-gradient(var(--acc),var(--acc)) center/2px 100% no-repeat,linear-gradient(var(--acc),var(--acc)) center/100% 2px no-repeat}
 #gridov{position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,transparent 33.2%,#fff9 33.2% 33.4%,transparent 33.4% 66.6%,#fff9 66.6% 66.8%,transparent 66.8%),linear-gradient(transparent 33.1%,#fff9 33.1% 33.5%,transparent 33.5% 66.5%,#fff9 66.5% 66.9%,transparent 66.9%)}
@@ -71,7 +74,7 @@ label.row{flex-wrap:nowrap}label.row input{flex:none}
 </header>
 <main>
   <section class="left"><div class="card">
-    <div id="view"><img id="cam" alt="" draggable="false"><div id="gridov" hidden></div><div id="peek" hidden></div><div id="nocam" hidden></div></div>
+    <div id="view"><img id="cam" alt="" draggable="false"><div id="gridov" hidden></div><div id="peek" hidden></div><button type="button" id="zbadge" hidden></button><div id="nocam" hidden></div></div>
     <div class="btns">
       <button id="b_peek" data-t="peek"></button>
       <button id="b_stock" data-t="stock"></button>
@@ -367,18 +370,30 @@ cam.onerror=()=>{tryN++;if(tryN>2){$("nocam").hidden=false;poll=setTimeout(strea
 cam.onload=()=>{$("nocam").hidden=true;if(tryN===2){clearTimeout(poll);poll=setTimeout(next,700)}};
 
 /* zoom */
-let z=1,x=0,y=0;const view=$("view"),pts=new Map();let pd=0;
-function place(){const w=view.clientWidth,h=view.clientHeight;x=Math.min(0,Math.max(w-w*z,x));y=Math.min(0,Math.max(h-h*z,y));
-  cam.style.transform=z===1?"":`translate(${x}px,${y}px) scale(${z})`;view.classList.toggle("z",z>1);$("b_fit").disabled=z===1}
+let z=1,x=0,y=0,pd=0,moved=false,lastTap=0;const view=$("view"),zbadge=$("zbadge"),pts=new Map();
+cam.ondragstart=e=>e.preventDefault();
+function place(){if(z<=1.005){z=1;x=0;y=0}const w=view.clientWidth,h=view.clientHeight;
+  x=Math.min(0,Math.max(w-w*z,x));y=Math.min(0,Math.max(h-h*z,y));
+  cam.style.transform=z===1?"":`translate(${x}px,${y}px) scale(${z})`;
+  view.classList.toggle("z",z>1);if(z===1)view.classList.remove("drag");
+  zbadge.hidden=z===1;if(z>1){zbadge.textContent=z.toFixed(1)+"× ↺";zbadge.title=t("fit")}
+  $("b_fit").disabled=z===1}
 function zoom(f,cx,cy){const n=Math.min(6,Math.max(1,z*f));x=cx-(cx-x)*n/z;y=cy-(cy-y)*n/z;z=n;place()}
 const pos=e=>{const r=view.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
 view.addEventListener("wheel",e=>{e.preventDefault();zoom(e.deltaY<0?1.2:1/1.2,...pos(e))},{passive:false});
-view.ondblclick=e=>z>1?(z=1,place()):zoom(2.5,...pos(e));
-view.onpointerdown=e=>{pts.set(e.pointerId,pos(e));if(z>1)view.setPointerCapture(e.pointerId);pd=0};
+view.ondblclick=e=>{if(e.target===zbadge)return;z>1?(z=1,place()):zoom(2.5,...pos(e))};
+view.onpointerdown=e=>{if(e.target===zbadge)return;pts.set(e.pointerId,pos(e));moved=false;
+  if(z>1){try{view.setPointerCapture(e.pointerId)}catch(err){}view.classList.add("drag")}pd=0};
 view.onpointermove=e=>{if(!pts.has(e.pointerId))return;const o=pts.get(e.pointerId),p=pos(e);pts.set(e.pointerId,p);
+  if(Math.hypot(p[0]-o[0],p[1]-o[1])>2)moved=true;
   if(pts.size===2){const[a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pd)zoom(d/pd,(a[0]+b[0])/2,(a[1]+b[1])/2);pd=d}
   else if(z>1){x+=p[0]-o[0];y+=p[1]-o[1];place()}};
-view.onpointerup=view.onpointercancel=view.onpointerleave=e=>{pts.delete(e.pointerId);pd=0};
+view.onpointerup=view.onpointercancel=view.onpointerleave=e=>{
+  const wasTap=e.type==="pointerup"&&e.pointerType==="touch"&&pts.size===1&&!moved;
+  pts.delete(e.pointerId);if(!pts.size)view.classList.remove("drag");pd=0;
+  if(wasTap){const now=Date.now();if(now-lastTap<300){z>1?(z=1,place()):zoom(2.5,...pos(e));lastTap=0}else lastTap=now}};
+zbadge.onpointerdown=e=>e.stopPropagation();
+zbadge.onclick=e=>{e.stopPropagation();z=1;place()};
 addEventListener("resize",place);
 $("b_fit").onclick=()=>{z=1;place()};
 $("b_grid").onclick=()=>{const g=$("gridov");g.hidden=!g.hidden;$("b_grid").classList.toggle("on",!g.hidden);$("b_grid").setAttribute("aria-pressed",!g.hidden)};
