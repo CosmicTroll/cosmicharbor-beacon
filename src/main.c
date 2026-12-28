@@ -2,9 +2,11 @@
  * The idea and the starting values come from opencreator-camera-tuner-plugin by CosmicHarbor (MIT). */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
+#include <linux/input.h>
 #include <malloc.h>
 #include <math.h>
 #include <netinet/in.h>
@@ -46,7 +48,7 @@ static const char *FB_DEV = "/dev/fb0";
 static char ROOT[512], CFG_PATH[600], WEB_FILE[600], EMBED_FILE[600], SCREEN_FILE[600];
 
 /* {"language","camera_port","reapply","active","profiles":{name:{"id":value}},
- *  "views":{name:{"zoom","x","y"}}, "light_host","light_port"} */
+ *  "views":{name:{"zoom","x","y"}}, "light_host","light_port","screen_touch"} */
 static Json *CFG;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;   /* guards CFG, conns, recheck_at, fps_cache_* */
 static int conns;
@@ -175,6 +177,8 @@ static void cfg_load(void)
     port = 9123;
     if (j && j->t == J_OBJ && (p = jget(j, "light_port")) && (jto_int(p, &port) || !valid_port(port))) port = 9123;
     jset(CFG, "light_port", jint(port));
+    p = j && j->t == J_OBJ ? jget(j, "screen_touch") : NULL;
+    jset(CFG, "screen_touch", jbool(p ? jtruthy(p) : 0));
     json_free(j);
 }
 
@@ -276,7 +280,19 @@ static void reply_hdr(int fd, int code, const char *ctype, const char *extra, co
     int k = snprintf(h, sizeof(h),
                      "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n"
                      "X-Content-Type-Options: nosniff\r\n%sConnection: close\r\n\r\n",
-                     code, code == 200 ? "OK" : code == 503 ? "Service Unavailable" : "Error", ctype, n, extra ? extra : "");
+                     code,
+                     code == 200 ? "OK" :
+                     code == 400 ? "Bad Request" :
+                     code == 403 ? "Forbidden" :
+                     code == 404 ? "Not Found" :
+                     code == 405 ? "Method Not Allowed" :
+                     code == 413 ? "Payload Too Large" :
+                     code == 415 ? "Unsupported Media Type" :
+                     code == 429 ? "Too Many Requests" :
+                     code == 500 ? "Internal Server Error" :
+                     code == 502 ? "Bad Gateway" :
+                     code == 503 ? "Service Unavailable" : "Error",
+                     ctype, n, extra ? extra : "");
     send_all(fd, h, (size_t)k);
     send_all(fd, body, n);
 }
@@ -303,6 +319,9 @@ static void reply_err(int fd, int code, const char *msg)
 }
 
 /* everything the page needs, after every action too. errors is taken */
+static int touch_available(void);
+static void touch_release_if_active(void);
+
 static void reply_state(int fd, Json *errors)
 {
     Ctl *c = calloc(CAM_MAX, sizeof(*c));
@@ -316,7 +335,9 @@ static void reply_state(int fd, Json *errors)
     jset(j, "controls", n >= 0 ? cam_json(DEV, c, n) : jarr());
     pthread_mutex_lock(&mu);
     jset(j, "config", json_dup(CFG));
+    jset(j, "screen_touch", jbool(jtruthy(jget(CFG, "screen_touch"))));
     pthread_mutex_unlock(&mu);
+    jset(j, "screen_touch_available", jbool(touch_available()));
     if (errors) jset(j, "errors", errors);
     free(c);
     reply_json(fd, 200, j);
@@ -592,6 +613,380 @@ static void reply_screen_frame(int fd, int rot)
     free(bmp);
 }
 
+/* ------------------------------------------------------------------ opt-in Goodix-TS touch injection */
+
+#define OC_BIT_TEST(arr, bit) (((arr)[(bit) / 8U] >> ((bit) % 8U)) & 1U)
+#define TOUCH_MOVE_MIN_INTERVAL 0.025
+
+typedef struct {
+    char path[64];
+    int has_mt;
+    int has_mt_slot;
+    int has_mt_track;
+    int has_btn_touch;
+    int32_t min_x, max_x;
+    int32_t min_y, max_y;
+    int score;
+} TouchDev;
+
+static pthread_mutex_t touch_mu = PTHREAD_MUTEX_INITIALIZER;
+static int touch_fd = -1;
+static int touch_active = 0;
+static int32_t touch_track_id = 1;
+static TouchDev touch_cur;
+static double touch_last_move = 0.0;
+
+static int is_event_node(const char *name)
+{
+    const char *p;
+    if (strncmp(name, "event", 5) != 0 || !name[5]) return 0;
+    for (p = name + 5; *p; p++)
+        if (*p < '0' || *p > '9') return 0;
+    return 1;
+}
+
+static int str_contains_ci(const char *hay, const char *needle)
+{
+    size_t nlen = strlen(needle);
+    if (!hay || !needle || !nlen) return 0;
+    for (; *hay; hay++) {
+        if (!strncasecmp(hay, needle, nlen)) return 1;
+    }
+    return 0;
+}
+
+static int touch_discover(TouchDev *out)
+{
+    DIR *dir;
+    struct dirent *de;
+    TouchDev best;
+    int found = 0;
+
+    memset(&best, 0, sizeof(best));
+    dir = opendir("/dev/input");
+    if (!dir) return -1;
+
+    while ((de = readdir(dir)) != NULL) {
+        unsigned char ev_bits[(EV_MAX + 8) / 8];
+        unsigned char abs_bits[(ABS_MAX + 8) / 8];
+        unsigned char key_bits[(KEY_MAX + 8) / 8];
+        struct input_absinfo ax, ay;
+        char path[64], name[128];
+        int fd, has_mt, has_st, has_mt_slot, has_mt_track, has_btn_touch, score;
+        TouchDev cand;
+
+        if (!is_event_node(de->d_name)) continue;
+        if (snprintf(path, sizeof(path), "/dev/input/%s", de->d_name) >= (int)sizeof(path)) continue;
+
+        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+
+        memset(ev_bits, 0, sizeof(ev_bits));
+        memset(abs_bits, 0, sizeof(abs_bits));
+        memset(key_bits, 0, sizeof(key_bits));
+        memset(name, 0, sizeof(name));
+
+        if (ioctl(fd, EVIOCGBIT(0, sizeof(ev_bits)), ev_bits) < 0 || !OC_BIT_TEST(ev_bits, EV_ABS)) {
+            close(fd);
+            continue;
+        }
+        if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs_bits)), abs_bits) < 0) {
+            close(fd);
+            continue;
+        }
+        (void)ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits);
+        (void)ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
+
+        has_mt = OC_BIT_TEST(abs_bits, ABS_MT_POSITION_X) && OC_BIT_TEST(abs_bits, ABS_MT_POSITION_Y);
+        has_st = OC_BIT_TEST(abs_bits, ABS_X) && OC_BIT_TEST(abs_bits, ABS_Y);
+        has_mt_slot = OC_BIT_TEST(abs_bits, ABS_MT_SLOT);
+        has_mt_track = OC_BIT_TEST(abs_bits, ABS_MT_TRACKING_ID);
+        has_btn_touch = OC_BIT_TEST(key_bits, BTN_TOUCH);
+
+        if (!has_mt && !(has_st && has_btn_touch)) {
+            close(fd);
+            continue;
+        }
+
+        memset(&ax, 0, sizeof(ax));
+        memset(&ay, 0, sizeof(ay));
+        if (ioctl(fd, EVIOCGABS(has_mt ? ABS_MT_POSITION_X : ABS_X), &ax) < 0 ||
+            ioctl(fd, EVIOCGABS(has_mt ? ABS_MT_POSITION_Y : ABS_Y), &ay) < 0 ||
+            ax.maximum <= ax.minimum || ay.maximum <= ay.minimum) {
+            close(fd);
+            continue;
+        }
+        close(fd);
+
+        score = 0;
+        if (str_contains_ci(name, "goodix") || str_contains_ci(name, "gt9xx")) score += 100;
+        if (has_mt) score += 20;
+        if (has_mt_slot && has_mt_track) score += 10;
+        if (has_btn_touch) score += 5;
+        if (str_contains_ci(name, "touch")) score += 5;
+
+        memset(&cand, 0, sizeof(cand));
+        snprintf(cand.path, sizeof(cand.path), "%s", path);
+        cand.has_mt = has_mt;
+        cand.has_mt_slot = has_mt_slot;
+        cand.has_mt_track = has_mt_track;
+        cand.has_btn_touch = has_btn_touch;
+        cand.min_x = ax.minimum;
+        cand.max_x = ax.maximum;
+        cand.min_y = ay.minimum;
+        cand.max_y = ay.maximum;
+        cand.score = score;
+
+        if (!found || cand.score > best.score) {
+            best = cand;
+            found = 1;
+        }
+    }
+
+    closedir(dir);
+    if (!found) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (out) *out = best;
+    return 0;
+}
+
+static int touch_available(void)
+{
+    TouchDev d;
+    return touch_discover(&d) == 0;
+}
+
+/* Inverse-maps normalized displayed image coords (u, v in [0, 1]) back to native hardware axis coords.
+ * Matches fb_encode_bmp() CW rotation:
+ *   rot 0:   dx = x,            dy = y             => nx = u,     ny = v
+ *   rot 90:  dx = yres - 1 - y, dy = x             => nx = v,     ny = 1 - u
+ *   rot 180: dx = xres - 1 - x, dy = yres - 1 - y  => nx = 1 - u, ny = 1 - v
+ *   rot 270: dx = y,            dy = xres - 1 - x  => nx = 1 - v, ny = u
+ */
+static void screen_touch_map(double u, double v, int rot,
+                             int32_t min_x, int32_t max_x,
+                             int32_t min_y, int32_t max_y,
+                             int32_t *out_x, int32_t *out_y)
+{
+    double nx, ny;
+    if (!isfinite(u)) u = 0.0;
+    if (!isfinite(v)) v = 0.0;
+    u = fmin(1.0, fmax(0.0, u));
+    v = fmin(1.0, fmax(0.0, v));
+
+    if (rot == 90) {
+        nx = v;
+        ny = 1.0 - u;
+    } else if (rot == 180) {
+        nx = 1.0 - u;
+        ny = 1.0 - v;
+    } else if (rot == 270) {
+        nx = 1.0 - v;
+        ny = u;
+    } else {
+        nx = u;
+        ny = v;
+    }
+
+    *out_x = min_x + (int32_t)llround(nx * (double)(max_x - min_x));
+    *out_y = min_y + (int32_t)llround(ny * (double)(max_y - min_y));
+}
+
+static int touch_emit(int fd, uint16_t type, uint16_t code, int32_t value)
+{
+    struct input_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = type;
+    ev.code = code;
+    ev.value = value;
+    while (write(fd, &ev, sizeof(ev)) < 0) {
+        if (errno == EINTR) continue;
+        return -1;
+    }
+    return 0;
+}
+
+static int touch_release_locked(void)
+{
+    int err = 0;
+    if (touch_fd >= 0 && touch_active) {
+        if (touch_cur.has_mt) {
+            if (touch_cur.has_mt_slot)
+                err |= touch_emit(touch_fd, EV_ABS, ABS_MT_SLOT, 0);
+            if (touch_cur.has_mt_track)
+                err |= touch_emit(touch_fd, EV_ABS, ABS_MT_TRACKING_ID, -1);
+            if (touch_cur.has_btn_touch)
+                err |= touch_emit(touch_fd, EV_KEY, BTN_TOUCH, 0);
+        } else {
+            err |= touch_emit(touch_fd, EV_KEY, BTN_TOUCH, 0);
+        }
+        err |= touch_emit(touch_fd, EV_SYN, SYN_REPORT, 0);
+    }
+    touch_active = 0;
+    if (touch_fd >= 0) {
+        close(touch_fd);
+        touch_fd = -1;
+    }
+    return err ? -1 : 0;
+}
+
+static void touch_release_if_active(void)
+{
+    pthread_mutex_lock(&touch_mu);
+    (void)touch_release_locked();
+    pthread_mutex_unlock(&touch_mu);
+}
+
+static void reply_screen_status(int fd)
+{
+    int enabled, avail;
+    TouchDev d;
+    Json *out = jobj();
+
+    pthread_mutex_lock(&mu);
+    enabled = jtruthy(jget(CFG, "screen_touch"));
+    pthread_mutex_unlock(&mu);
+
+    avail = (touch_discover(&d) == 0);
+    jset(out, "enabled", jbool(enabled));
+    jset(out, "available", jbool(avail));
+    jset(out, "protocol", jstr(avail ? (d.has_mt ? "mt" : "st") : "none"));
+    reply_json(fd, 200, out);
+}
+
+static int parse_touch_rot(const Json *j)
+{
+    const Json *r = jget(j, "rot");
+    long long v;
+    if (!r || jto_int(r, &v)) return 90;
+    if (v == 0 || v == 90 || v == 180 || v == 270) return (int)v;
+    return 90;
+}
+
+static void handle_screen_touch(int fd, const Json *j)
+{
+    const char *action;
+    const Json *jx, *jy;
+    double x = 0.0, y = 0.0, now;
+    int enabled, rot, err = 0;
+    int32_t px, py;
+    Json *out;
+
+    pthread_mutex_lock(&mu);
+    enabled = jtruthy(jget(CFG, "screen_touch"));
+    pthread_mutex_unlock(&mu);
+
+    if (!enabled) {
+        touch_release_if_active();
+        reply_err(fd, 403, "screen touch disabled");
+        return;
+    }
+
+    action = jstr_or(j, "action", "");
+    if (strcmp(action, "down") && strcmp(action, "move") && strcmp(action, "up")) {
+        reply_err(fd, 400, "invalid action");
+        return;
+    }
+
+    if (!strcmp(action, "up")) {
+        pthread_mutex_lock(&touch_mu);
+        err = touch_release_locked();
+        pthread_mutex_unlock(&touch_mu);
+        if (err) {
+            reply_err(fd, 503, "touch release failed");
+            return;
+        }
+        out = jobj();
+        jset(out, "ok", jbool(1));
+        reply_json(fd, 200, out);
+        return;
+    }
+
+    jx = jget(j, "x");
+    jy = jget(j, "y");
+    if (!jx || !jy || jto_double(jx, &x) || jto_double(jy, &y) || !isfinite(x) || !isfinite(y)) {
+        reply_err(fd, 400, "invalid coordinates");
+        return;
+    }
+    rot = parse_touch_rot(j);
+    now = mono();
+
+    pthread_mutex_lock(&touch_mu);
+    if (!strcmp(action, "move")) {
+        if (!touch_active || touch_fd < 0) {
+            pthread_mutex_unlock(&touch_mu);
+            out = jobj();
+            jset(out, "ok", jbool(1));
+            jset(out, "ignored", jbool(1));
+            reply_json(fd, 200, out);
+            return;
+        }
+        if ((now - touch_last_move) < TOUCH_MOVE_MIN_INTERVAL) {
+            pthread_mutex_unlock(&touch_mu);
+            out = jobj();
+            jset(out, "ok", jbool(1));
+            jset(out, "throttled", jbool(1));
+            reply_json(fd, 200, out);
+            return;
+        }
+    } else {
+        /* Fresh down: cleanly lift any previous touch before opening again. */
+        if (touch_fd >= 0 || touch_active) (void)touch_release_locked();
+        if (touch_discover(&touch_cur) < 0) {
+            pthread_mutex_unlock(&touch_mu);
+            reply_err(fd, 503, "touchscreen not found");
+            return;
+        }
+        touch_fd = open(touch_cur.path, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        if (touch_fd < 0) {
+            pthread_mutex_unlock(&touch_mu);
+            reply_err(fd, 503, "cannot open touchscreen");
+            return;
+        }
+    }
+
+    screen_touch_map(x, y, rot,
+                     touch_cur.min_x, touch_cur.max_x,
+                     touch_cur.min_y, touch_cur.max_y,
+                     &px, &py);
+
+    if (touch_cur.has_mt) {
+        if (touch_cur.has_mt_slot)
+            err |= touch_emit(touch_fd, EV_ABS, ABS_MT_SLOT, 0);
+        if (!strcmp(action, "down") && touch_cur.has_mt_track) {
+            touch_track_id = (touch_track_id >= 65535) ? 1 : touch_track_id + 1;
+            err |= touch_emit(touch_fd, EV_ABS, ABS_MT_TRACKING_ID, touch_track_id);
+        }
+        err |= touch_emit(touch_fd, EV_ABS, ABS_MT_POSITION_X, px);
+        err |= touch_emit(touch_fd, EV_ABS, ABS_MT_POSITION_Y, py);
+        if (!strcmp(action, "down") && touch_cur.has_btn_touch)
+            err |= touch_emit(touch_fd, EV_KEY, BTN_TOUCH, 1);
+    } else {
+        err |= touch_emit(touch_fd, EV_ABS, ABS_X, px);
+        err |= touch_emit(touch_fd, EV_ABS, ABS_Y, py);
+        if (!strcmp(action, "down"))
+            err |= touch_emit(touch_fd, EV_KEY, BTN_TOUCH, 1);
+    }
+    err |= touch_emit(touch_fd, EV_SYN, SYN_REPORT, 0);
+
+    if (err) {
+        (void)touch_release_locked();
+        pthread_mutex_unlock(&touch_mu);
+        reply_err(fd, 503, "touch write failed");
+        return;
+    }
+
+    touch_active = 1;
+    touch_last_move = now;
+    pthread_mutex_unlock(&touch_mu);
+
+    out = jobj();
+    jset(out, "ok", jbool(1));
+    reply_json(fd, 200, out);
+}
+
 /* Elgato Key Light: the page cannot call it (CORS), so it goes through here. change == NULL: only read.
  * The lamp counts colour in mired (143-344), the page in kelvin. */
 static void light(int fd, const Json *change)
@@ -665,6 +1060,11 @@ static void post(Req *q)
     snprintf(name, sizeof(name), "%s", jstr_or(j, "name", ""));
     str_trim(name);
 
+    if (!strcmp(p, "/screen/touch")) {
+        handle_screen_touch(q->fd, j);
+        json_free(j);
+        return;
+    }
     if (!strcmp(p, "/api/light")) {
         light(q->fd, j);
         json_free(j);
@@ -740,8 +1140,10 @@ static void post(Req *q)
         if (!strcmp(l, "auto") || !strcmp(l, "it") || !strcmp(l, "en")) jset(CFG, "language", jstr(l));
         if ((x = jget(j, "camera_port")) && !jto_int(x, &port) && valid_port(port)) jset(CFG, "camera_port", jint(port));
         if ((x = jget(j, "reapply"))) jset(CFG, "reapply", jbool(jtruthy(x)));
+        if ((x = jget(j, "screen_touch"))) jset(CFG, "screen_touch", jbool(jtruthy(x)));
         if (cfg_save()) bad = 2;
-        pthread_mutex_unlock(&mu);
+        if (x && !jtruthy(x)) { pthread_mutex_unlock(&mu); touch_release_if_active(); }
+        else pthread_mutex_unlock(&mu);
     } else {
         json_free(j);
         reply_err(q->fd, 404, "not found");
@@ -777,12 +1179,13 @@ static void handle(Req *q)
         } else if (!strcmp(q->path, "/screen") || !strcmp(q->path, "/screen.html")) {
             size_t n;
             char *t = read_file(SCREEN_FILE, &n, 1 << 20);
-            /* Same iframe-friendly headers as /embed; read-only display mirror. */
+            /* Same iframe-friendly headers as /embed; read-only by default, opt-in touch. */
             if (t) reply_hdr(q->fd, 200, "text/html; charset=utf-8",
                              "Content-Security-Policy: frame-ancestors *\r\n", t, n);
             else reply_err(q->fd, 404, "page missing");
             free(t);
         } else if (!strcmp(q->path, "/screen/frame")) reply_screen_frame(q->fd, parse_screen_rot(qs));
+        else if (!strcmp(q->path, "/screen/status")) reply_screen_status(q->fd);
         else if (!strcmp(q->path, "/api/fps")) reply_fps(q->fd);
         else if (!strcmp(q->path, "/api/state")) reply_state(q->fd, NULL);
         else if (!strcmp(q->path, "/api/light")) light(q->fd, NULL);

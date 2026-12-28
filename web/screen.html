@@ -11,15 +11,21 @@
 body{margin:0;padding:8px;background:var(--bg);color:var(--txt);font:12.5px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 .wrap{display:flex;flex-direction:column;gap:8px;max-width:820px;margin:auto}
 #view{position:relative;aspect-ratio:5/3;background:#000;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
-#scr{width:100%;height:100%;object-fit:contain;display:block;-webkit-user-drag:none}
+#view.touch-on{border-color:var(--acc);touch-action:none}
+#scr{width:100%;height:100%;object-fit:contain;display:block;-webkit-user-drag:none;user-select:none}
+#view.touch-on #scr{touch-action:none;cursor:crosshair}
 #noscr{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:12px;color:var(--mut);font-size:12px;background:#000c}
 #dot{position:absolute;left:7px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--mut);box-shadow:0 0 0 2px #0009}
 #dot.ok{background:var(--ok)}#dot.bad{background:var(--bad)}
+#mode{position:absolute;right:7px;top:7px;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:600;background:#12151acc;color:var(--mut);border:1px solid var(--line);pointer-events:none}
+#mode.on{color:#12151a;background:var(--acc);border-color:var(--acc)}
 .bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .title{color:var(--mut);font-size:11.5px;margin-right:auto}
 button,a.btn{font:inherit;color:var(--txt);background:#232a35;border:1px solid var(--line);border-radius:6px;padding:4px 8px;text-decoration:none;white-space:nowrap}
 button{cursor:pointer}
 button:hover:not(:disabled),a.btn:hover{border-color:var(--acc)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.active{background:var(--acc);border-color:var(--acc);color:#12151a;font-weight:600}
 a.btn{color:var(--mut);font-size:11.5px;display:inline-flex;align-items:center;gap:4px}
 a.btn:hover{color:var(--txt)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:1px}
@@ -30,10 +36,12 @@ a.btn:hover{color:var(--txt)}
   <div id="view">
     <img id="scr" alt="" draggable="false">
     <span id="dot"></span>
+    <span id="mode"></span>
     <div id="noscr" hidden></div>
   </div>
   <div class="bar">
-    <span class="title" data-t="label"></span>
+    <span class="title" id="label"></span>
+    <button type="button" id="touch" aria-pressed="false"></button>
     <button type="button" id="rotate" title="">↻ 90°</button>
     <button type="button" id="refresh" data-t="refresh"></button>
     <a class="btn" id="full" href="/" target="_blank" rel="noopener"><span data-t="open"></span> ↗</a>
@@ -43,13 +51,21 @@ a.btn:hover{color:var(--txt)}
 "use strict";
 const $=id=>document.getElementById(id);
 const T={
-en:{label:"Printer screen (read-only)",refresh:"Refresh",rotate:"Rotate",open:"Open full tuner",
-ok:"Screen connected",bad:"Screen unavailable",noscr:"Screen mirror unavailable"},
-it:{label:"Schermo stampante (sola lettura)",refresh:"Aggiorna",rotate:"Ruota",open:"Apri tuner completo",
-ok:"Schermo collegato",bad:"Schermo non disponibile",noscr:"Mirror schermo non disponibile"}};
+en:{labelRo:"Printer screen (read-only)",labelTx:"Printer screen (touch active)",
+modeRo:"Read-only",modeTx:"Touch active",touch:"Touch",touchHint:"Toggle remote touch input",
+noTouch:"Touchscreen not detected",refresh:"Refresh",rotate:"Rotate",open:"Open full tuner",
+ok:"Screen connected",bad:"Screen unavailable",noscr:"Screen mirror unavailable",
+err:"Could not update touch mode"},
+it:{labelRo:"Schermo stampante (sola lettura)",labelTx:"Schermo stampante (tocco attivo)",
+modeRo:"Sola lettura",modeTx:"Tocco attivo",touch:"Tocco",touchHint:"Attiva o disattiva il tocco remoto",
+noTouch:"Touchscreen non rilevato",refresh:"Aggiorna",rotate:"Ruota",open:"Apri tuner completo",
+ok:"Schermo collegato",bad:"Schermo non disponibile",noscr:"Mirror schermo non disponibile",
+err:"Impossibile aggiornare la modalità tocco"}};
 
-const ROTS=[90,180,270,0],ROT_KEY="oc-screen-rot";
+const ROTS=[90,180,270,0],ROT_KEY="oc-screen-rot",MOVE_MS=40;
 let L="en",rot=90,pollT=null,errCount=0,inFlight=false;
+let touchEnabled=false,touchAvail=true,touchBusy=false;
+let activePtr=null,lastMoveAt=0;
 try{
   const saved=parseInt(localStorage.getItem(ROT_KEY)||"",10);
   if(ROTS.includes(saved))rot=saved;
@@ -59,11 +75,23 @@ function applyRot(){
   const b=$("rotate");
   b.textContent="\u21bb "+rot+"\u00b0";
   b.title=t("rotate")+" ("+rot+"\u00b0)"}
+function applyTouchUI(){
+  const view=$("view"),mode=$("mode"),btn=$("touch"),on=!!touchEnabled;
+  view.classList.toggle("touch-on",on);
+  mode.textContent=t(on?"modeTx":"modeRo");
+  mode.className=on?"on":"";
+  $("label").textContent=t(on?"labelTx":"labelRo");
+  btn.textContent=t("touch")+": "+(on?"ON":"OFF");
+  btn.classList.toggle("active",on);
+  btn.setAttribute("aria-pressed",on?"true":"false");
+  btn.disabled=touchBusy||(!on&&!touchAvail);
+  btn.title=touchAvail?t("touchHint"):t("noTouch")}
 function applyLang(){
   document.documentElement.lang=L;
   document.querySelectorAll("[data-t]").forEach(e=>e.textContent=t(e.dataset.t));
   $("noscr").textContent=t("noscr");
-  applyRot()}
+  applyRot();
+  applyTouchUI()}
 function setStatus(ok){
   const dot=$("dot");
   dot.className=ok?"ok":"bad";
@@ -88,7 +116,82 @@ function loadFrame(){
   img.src="/screen/frame?rot="+rot+"&t="+Date.now()}
 function stopPoll(){
   clearTimeout(pollT);pollT=null}
+function imgCoords(ev){
+  const img=$("scr"),r=img.getBoundingClientRect();
+  if(!r.width||!r.height||!img.naturalWidth||!img.naturalHeight)return null;
+  const ir=img.naturalWidth/img.naturalHeight,br=r.width/r.height;
+  let cw=r.width,ch=r.height,ox=0,oy=0;
+  if(ir>br){ch=r.width/ir;oy=(r.height-ch)/2}
+  else{cw=r.height*ir;ox=(r.width-cw)/2}
+  const u=(ev.clientX-r.left-ox)/cw,v=(ev.clientY-r.top-oy)/ch;
+  if(u<0||u>1||v<0||v>1)return null;
+  return{x:Math.min(1,Math.max(0,u)),y:Math.min(1,Math.max(0,v))}}
+function sendTouch(action,pt){
+  const body=action==="up"?{action:"up"}:{action,x:pt.x,y:pt.y,rot};
+  fetch("/screen/touch",{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(body),
+    keepalive:action==="up"
+  }).catch(()=>{})}
+function releaseActive(){
+  if(activePtr!==null){
+    activePtr=null;
+    sendTouch("up",null)}}
+const scr=$("scr");
+scr.addEventListener("pointerdown",ev=>{
+  if(!touchEnabled||ev.button!==0)return;
+  const pt=imgCoords(ev);
+  if(!pt)return;
+  ev.preventDefault();
+  activePtr=ev.pointerId;
+  lastMoveAt=performance.now();
+  try{scr.setPointerCapture(ev.pointerId)}catch(e){}
+  sendTouch("down",pt)});
+scr.addEventListener("pointermove",ev=>{
+  if(!touchEnabled||activePtr!==ev.pointerId)return;
+  const now=performance.now();
+  if(now-lastMoveAt<MOVE_MS)return;
+  const pt=imgCoords(ev);
+  if(!pt)return;
+  ev.preventDefault();
+  lastMoveAt=now;
+  sendTouch("move",pt)});
+scr.addEventListener("pointerup",ev=>{
+  if(activePtr!==ev.pointerId)return;
+  releaseActive()});
+scr.addEventListener("pointercancel",ev=>{
+  if(activePtr!==ev.pointerId)return;
+  releaseActive()});
+scr.addEventListener("pointerleave",ev=>{
+  if(activePtr!==ev.pointerId)return;
+  releaseActive()});
+$("touch").onclick=async()=>{
+  if(touchBusy)return;
+  const next=!touchEnabled;
+  if(!next)releaseActive();
+  touchBusy=true;
+  applyTouchUI();
+  try{
+    const r=await fetch("/api/config",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({screen_touch:next})
+    });
+    if(r.ok){
+      const j=await r.json();
+      touchEnabled=!!(j&&j.config&&j.config.screen_touch);
+      if(typeof j.screen_touch_available==="boolean")touchAvail=j.screen_touch_available;
+    }else{
+      $("mode").title=t("err");
+    }
+  }catch(e){
+    $("mode").title=t("err");
+  }finally{
+    touchBusy=false;
+    applyTouchUI()}};
 $("rotate").onclick=()=>{
+  releaseActive();
   rot=ROTS[(ROTS.indexOf(rot)+1)%ROTS.length];
   try{localStorage.setItem(ROT_KEY,String(rot))}catch(e){}
   applyRot();
@@ -99,8 +202,9 @@ $("refresh").onclick=()=>{
   clearTimeout(pollT);pollT=null;
   errCount=0;
   loadFrame()};
+window.addEventListener("blur",releaseActive);
 document.addEventListener("visibilitychange",()=>{
-  if(document.hidden)stopPoll();
+  if(document.hidden){releaseActive();stopPoll()}
   else loadFrame()});
 (async()=>{
   L=(navigator.language||"en").toLowerCase().startsWith("it")?"it":"en";
@@ -110,7 +214,10 @@ document.addEventListener("visibilitychange",()=>{
     if(r.ok){
       const j=await r.json();
       const lg=j&&j.config&&j.config.language;
-      if(lg==="it"||lg==="en"){L=lg;applyLang()}}
+      if(lg==="it"||lg==="en")L=lg;
+      touchEnabled=!!(j&&j.config&&j.config.screen_touch);
+      if(typeof j.screen_touch_available==="boolean")touchAvail=j.screen_touch_available;
+      applyLang()}
   }catch(e){}
   loadFrame()})();
 </script>
