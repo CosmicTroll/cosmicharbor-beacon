@@ -3,6 +3,8 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <linux/fb.h>
 #include <malloc.h>
 #include <math.h>
 #include <netinet/in.h>
@@ -13,6 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -35,15 +39,22 @@
 #define MAX_VIEWS 20
 
 static const char *MODE_MARKER = "/usr/data/opencreator/tunneled/tunneled.sh";
+#define FPS_CACHE_TTL 1.5
+
 static const char *DEV = "/dev/video0";
-static char ROOT[512], CFG_PATH[600], WEB_FILE[600], EMBED_FILE[600];
+static const char *FB_DEV = "/dev/fb0";
+static char ROOT[512], CFG_PATH[600], WEB_FILE[600], EMBED_FILE[600], SCREEN_FILE[600];
 
 /* {"language","camera_port","reapply","active","profiles":{name:{"id":value}},
  *  "views":{name:{"zoom","x","y"}}, "light_host","light_port"} */
 static Json *CFG;
-static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;   /* guards CFG, conns, recheck_at */
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;   /* guards CFG, conns, recheck_at, fps_cache_* */
 static int conns;
 static double recheck_at;
+static double fps_cache_at;
+static int fps_cache_ok;
+static double fps_cache_val;
+static long long fps_cache_port;
 
 static double mono(void)
 {
@@ -265,7 +276,7 @@ static void reply_hdr(int fd, int code, const char *ctype, const char *extra, co
     int k = snprintf(h, sizeof(h),
                      "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n"
                      "X-Content-Type-Options: nosniff\r\n%sConnection: close\r\n\r\n",
-                     code, code == 200 ? "OK" : "Error", ctype, n, extra ? extra : "");
+                     code, code == 200 ? "OK" : code == 503 ? "Service Unavailable" : "Error", ctype, n, extra ? extra : "");
     send_all(fd, h, (size_t)k);
     send_all(fd, body, n);
 }
@@ -327,6 +338,221 @@ static void frame(int fd)
     else
         reply_err(fd, 502, "no image from the stream");
     http_resp_free(&r);
+}
+
+static int extract_fps(const Json *j, double *out)
+{
+    const Json *res, *src, *v = NULL;
+    double d;
+    if (!j || j->t != J_OBJ) return 0;
+    if ((res = jget(j, "result")) && res->t == J_OBJ) {
+        if ((src = jget(res, "source")) && src->t == J_OBJ)
+            v = jget(src, "captured_fps");
+        if (!v) v = jget(res, "captured_fps");
+    }
+    if (!v && (src = jget(j, "source")) && src->t == J_OBJ)
+        v = jget(src, "captured_fps");
+    if (!v) v = jget(j, "captured_fps");
+    if (!v || (v->t != J_INT && v->t != J_DBL) || jto_double(v, &d) || !isfinite(d) || d < 0)
+        return 0;
+    *out = d;
+    return 1;
+}
+
+static void reply_fps(int fd)
+{
+    long long port = 8080;
+    double now = mono(), val = 0;
+    int ok = 0, hit = 0;
+    Json *out;
+
+    pthread_mutex_lock(&mu);
+    jto_int(jget(CFG, "camera_port"), &port);
+    if (fps_cache_at > 0 && fps_cache_port == port && (now - fps_cache_at) < FPS_CACHE_TTL) {
+        ok = fps_cache_ok;
+        val = fps_cache_val;
+        hit = 1;
+    }
+    pthread_mutex_unlock(&mu);
+
+    if (!hit) {
+        HttpResp r;
+        char url[96];
+        snprintf(url, sizeof(url), "http://127.0.0.1:%d/state", (int)port);
+        if (http_request("GET", url, "Accept: application/json\r\n", NULL, 0, 1, 65536, &r) == 0) {
+            if (r.status == 200 && r.len > 0 && r.len <= 65536) {
+                Json *j = json_parse(r.body, r.len, NULL, 0);
+                ok = extract_fps(j, &val);
+                json_free(j);
+            }
+            http_resp_free(&r);
+        }
+        pthread_mutex_lock(&mu);
+        fps_cache_at = mono();
+        fps_cache_ok = ok;
+        fps_cache_val = val;
+        fps_cache_port = port;
+        pthread_mutex_unlock(&mu);
+    }
+
+    out = jobj();
+    jset(out, "ok", jbool(ok));
+    if (ok)
+        jset(out, "fps", fabs(val - round(val)) < 1e-6 ? jint((long long)llround(val)) : jdbl(val));
+    else
+        jset(out, "fps", jnull());
+    reply_json(fd, 200, out);
+}
+
+/* ------------------------------------------------------------------ read-only framebuffer mirror */
+
+static void put_le16(unsigned char *p, uint16_t v)
+{
+    p[0] = (unsigned char)(v & 0xffU);
+    p[1] = (unsigned char)((v >> 8) & 0xffU);
+}
+
+static void put_le32(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)(v & 0xffU);
+    p[1] = (unsigned char)((v >> 8) & 0xffU);
+    p[2] = (unsigned char)((v >> 16) & 0xffU);
+    p[3] = (unsigned char)((v >> 24) & 0xffU);
+}
+
+static unsigned char fb_chan(uint32_t px, uint32_t off, uint32_t len)
+{
+    uint32_t mask, v;
+    if (len == 0 || len > 8 || off >= 32 || off + len > 32) return 0;
+    mask = (1U << len) - 1U;
+    v = (px >> off) & mask;
+    if (len == 8) return (unsigned char)v;
+    if (len > 4) return (unsigned char)((v << (8U - len)) | (v >> (2U * len - 8U)));
+    return (unsigned char)((v * 255U + (mask / 2U)) / mask);
+}
+
+/* Encodes a 16-bpp (RGB565) or 32-bpp (XRGB8888/BGRA) framebuffer slice as a 24-bit bottom-up BMP. */
+static unsigned char *fb_encode_bmp(const unsigned char *fb, size_t fb_len,
+                                    uint32_t xres, uint32_t yres,
+                                    uint32_t xoff, uint32_t yoff,
+                                    uint32_t line_len, uint32_t bpp,
+                                    const struct fb_bitfield *rf,
+                                    const struct fb_bitfield *gf,
+                                    const struct fb_bitfield *bf,
+                                    size_t *out_len)
+{
+    uint32_t bytes_pp, row_bytes, y, x;
+    uint32_t r_off, r_len, g_off, g_len, b_off, b_len;
+    size_t img_size, total;
+    unsigned char *bmp;
+    uint64_t need;
+
+    if (!fb || !out_len || xres == 0 || yres == 0 || xres > 4096 || yres > 4096) return NULL;
+    if (bpp != 16 && bpp != 32) return NULL;
+    bytes_pp = bpp / 8U;
+    if (line_len == 0) return NULL;
+    need = (uint64_t)(yoff + yres - 1U) * line_len + (uint64_t)(xoff + xres) * bytes_pp;
+    if (need > fb_len) return NULL;
+
+    if (rf && gf && bf && rf->length > 0 && gf->length > 0 && bf->length > 0 &&
+        rf->offset + rf->length <= bpp && gf->offset + gf->length <= bpp && bf->offset + bf->length <= bpp) {
+        r_off = rf->offset; r_len = rf->length;
+        g_off = gf->offset; g_len = gf->length;
+        b_off = bf->offset; b_len = bf->length;
+    } else if (bpp == 16) {
+        r_off = 11; r_len = 5;
+        g_off = 5;  g_len = 6;
+        b_off = 0;  b_len = 5;
+    } else {
+        r_off = 16; r_len = 8;
+        g_off = 8;  g_len = 8;
+        b_off = 0;  b_len = 8;
+    }
+
+    row_bytes = (xres * 3U + 3U) & ~3U;
+    img_size = (size_t)row_bytes * yres;
+    total = 54U + img_size;
+    bmp = malloc(total);
+    if (!bmp) return NULL;
+
+    memset(bmp, 0, 54);
+    bmp[0] = 'B';
+    bmp[1] = 'M';
+    put_le32(bmp + 2, (uint32_t)total);
+    put_le32(bmp + 10, 54U);
+    put_le32(bmp + 14, 40U);
+    put_le32(bmp + 18, xres);
+    put_le32(bmp + 22, yres);
+    put_le16(bmp + 26, 1U);
+    put_le16(bmp + 28, 24U);
+    put_le32(bmp + 34, (uint32_t)img_size);
+
+    for (y = 0; y < yres; y++) {
+        const unsigned char *src = fb + (size_t)(yoff + y) * line_len + (size_t)xoff * bytes_pp;
+        unsigned char *dst = bmp + 54U + (size_t)(yres - 1U - y) * row_bytes;
+        if (bytes_pp == 4) {
+            for (x = 0; x < xres; x++) {
+                uint32_t px;
+                memcpy(&px, src + (size_t)x * 4U, 4);
+                dst[x * 3U + 0] = fb_chan(px, b_off, b_len);
+                dst[x * 3U + 1] = fb_chan(px, g_off, g_len);
+                dst[x * 3U + 2] = fb_chan(px, r_off, r_len);
+            }
+        } else {
+            for (x = 0; x < xres; x++) {
+                uint16_t px;
+                memcpy(&px, src + (size_t)x * 2U, 2);
+                dst[x * 3U + 0] = fb_chan(px, b_off, b_len);
+                dst[x * 3U + 1] = fb_chan(px, g_off, g_len);
+                dst[x * 3U + 2] = fb_chan(px, r_off, r_len);
+            }
+        }
+        if (row_bytes > xres * 3U)
+            memset(dst + (size_t)xres * 3U, 0, row_bytes - xres * 3U);
+    }
+
+    *out_len = total;
+    return bmp;
+}
+
+static void reply_screen_frame(int fd)
+{
+    struct fb_var_screeninfo vi;
+    struct fb_fix_screeninfo fi;
+    void *map = MAP_FAILED;
+    unsigned char *bmp = NULL;
+    size_t bmp_len = 0;
+    int fbfd = open(FB_DEV, O_RDONLY | O_CLOEXEC);
+
+    if (fbfd < 0) {
+        reply_err(fd, 503, "framebuffer not available");
+        return;
+    }
+    if (ioctl(fbfd, FBIOGET_VSCREENINFO, &vi) < 0 || ioctl(fbfd, FBIOGET_FSCREENINFO, &fi) < 0 ||
+        fi.smem_len == 0 || (vi.bits_per_pixel != 16 && vi.bits_per_pixel != 32)) {
+        close(fbfd);
+        reply_err(fd, 503, "unsupported framebuffer format");
+        return;
+    }
+    map = mmap(NULL, fi.smem_len, PROT_READ, MAP_SHARED, fbfd, 0);
+    if (map == MAP_FAILED) {
+        close(fbfd);
+        reply_err(fd, 503, "cannot map framebuffer");
+        return;
+    }
+    bmp = fb_encode_bmp((const unsigned char *)map, fi.smem_len,
+                        vi.xres, vi.yres, vi.xoffset, vi.yoffset,
+                        fi.line_length, vi.bits_per_pixel,
+                        &vi.red, &vi.green, &vi.blue, &bmp_len);
+    munmap(map, fi.smem_len);
+    close(fbfd);
+
+    if (!bmp) {
+        reply_err(fd, 503, "framebuffer read failed");
+        return;
+    }
+    reply(fd, 200, "image/bmp", (const char *)bmp, bmp_len);
+    free(bmp);
 }
 
 /* Elgato Key Light: the page cannot call it (CORS), so it goes through here. change == NULL: only read.
@@ -510,7 +736,17 @@ static void handle(Req *q)
                              "Content-Security-Policy: frame-ancestors *\r\n", t, n);
             else reply_err(q->fd, 404, "page missing");
             free(t);
-        } else if (!strcmp(q->path, "/api/state")) reply_state(q->fd, NULL);
+        } else if (!strcmp(q->path, "/screen") || !strcmp(q->path, "/screen.html")) {
+            size_t n;
+            char *t = read_file(SCREEN_FILE, &n, 1 << 20);
+            /* Same iframe-friendly headers as /embed; read-only display mirror. */
+            if (t) reply_hdr(q->fd, 200, "text/html; charset=utf-8",
+                             "Content-Security-Policy: frame-ancestors *\r\n", t, n);
+            else reply_err(q->fd, 404, "page missing");
+            free(t);
+        } else if (!strcmp(q->path, "/screen/frame")) reply_screen_frame(q->fd);
+        else if (!strcmp(q->path, "/api/fps")) reply_fps(q->fd);
+        else if (!strcmp(q->path, "/api/state")) reply_state(q->fd, NULL);
         else if (!strcmp(q->path, "/api/light")) light(q->fd, NULL);
         else if (!strcmp(q->path, "/frame")) frame(q->fd);
         else reply_err(q->fd, 404, "not found");
@@ -611,6 +847,7 @@ int main(int argc, char **argv)
     if ((s = strrchr(ROOT, '/'))) *s = 0;
     snprintf(WEB_FILE, sizeof(WEB_FILE), "%s/web/index.html", ROOT);
     snprintf(EMBED_FILE, sizeof(EMBED_FILE), "%s/web/embed.html", ROOT);
+    snprintf(SCREEN_FILE, sizeof(SCREEN_FILE), "%s/web/screen.html", ROOT);
     snprintf(CFG_PATH, sizeof(CFG_PATH), "%s/config.json", data);
     mkdir_p(data, 0755);
     log_open("/tmp/oc-camera-tuner.log");
