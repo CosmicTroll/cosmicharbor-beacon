@@ -60,7 +60,7 @@ The included one is built from the sources of this repository with the **Ingenic
 
 ```sh
 sha256sum scripts/oc-camera-tuner
-# 9c970bc2fb295fdfb28e269d4c66a5dc5dffa14e4448d7fa64ad6355cf74a1a5
+# ff7082dab65ac126ce3047b285453f74983fc3241f310231202e6f21762bc9cb
 ```
 
 ### With the Ingenic toolchain (used for the included binary)
