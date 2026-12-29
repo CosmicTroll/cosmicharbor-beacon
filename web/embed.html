@@ -561,6 +561,9 @@ window.addEventListener("blur",releaseActive);
 document.addEventListener("visibilitychange",()=>{
   if(document.hidden)stopTimers();
   else{refreshState(0);if(S&&S.config.light_host)lampGo(null);startTimers()}});
+window.addEventListener("pageshow",ev=>{
+  if(ev.persisted||(!document.hidden&&!stateT)){
+    refreshState(0);if(S&&S.config.light_host)lampGo(null);startTimers()}});
 (async()=>{
   L=(navigator.language||"en").toLowerCase().startsWith("it")?"it":"en";
   applyLabels();

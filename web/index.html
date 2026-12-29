@@ -9,7 +9,15 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-header{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header{position:relative;z-index:3;background:var(--bg);display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.fw-warn{max-width:1472px;margin:12px auto 0;padding:9px 14px;border-radius:8px;border:1px solid var(--warn);background:#f1c40f18;color:var(--warn);font-size:12.5px}
+.fw-warn-wrap{padding:0 14px}
+details.card>summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--mut);display:flex;align-items:center;gap:8px;list-style:none}
+details.card>summary::-webkit-details-marker{display:none}
+details.card>summary::before{content:"▸";color:var(--acc);font-size:12px;transition:transform .15s}
+details.card[open]>summary::before{transform:rotate(90deg)}
+details.card[open]>summary{margin-bottom:10px}
+.xu4-blocked{margin-top:10px;padding:8px 10px;border-radius:6px;background:var(--in);border:1px solid var(--line);font-size:12px;color:var(--mut)}
 h1{font-size:18px;margin:0;font-weight:600}h1 b{color:var(--acc)}
 .sp{flex:1}
 select,input,button{font:inherit;color:var(--txt);background:var(--in);border:1px solid var(--line);border-radius:6px;padding:6px 9px}
@@ -24,6 +32,7 @@ a.btn:hover{border-color:var(--acc)}
 main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px;padding:14px;max-width:1500px;margin:auto;align-items:start}
 .left{position:sticky;top:14px}
 @media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}.left{position:static}#view{position:sticky;top:0;z-index:2}}
+@media(max-width:640px){header{gap:8px;padding:10px 12px}h1{font-size:16px}.ctl{gap:4px 8px}.ctl .n{overflow:hidden}.ctl label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
 .card+.card{margin-top:14px}
 h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600}
@@ -69,9 +78,11 @@ label.row{flex-wrap:nowrap}label.row input{flex:none}
 <header>
   <h1>OC <b>Camera Tuner</b></h1>
   <span class="badge" id="mode" hidden></span><span class="badge" id="st" hidden></span>
+  <span class="badge" id="fw" hidden></span>
   <span class="mut small" id="ver"></span><span class="sp"></span>
   <select id="lang" data-a="lang"><option value="auto">Auto</option><option value="it">Italiano</option><option value="en">English</option></select>
 </header>
+<div class="fw-warn-wrap"><div class="fw-warn" id="fw_warn" hidden></div></div>
 <main>
   <section class="left"><div class="card">
     <div id="view"><img id="cam" alt="" draggable="false"><div id="gridov" hidden></div><div id="peek" hidden></div><button type="button" id="zbadge" hidden></button><div id="nocam" hidden></div></div>
@@ -127,6 +138,22 @@ label.row{flex-wrap:nowrap}label.row input{flex:none}
       </div>
       <div class="mut small" id="scr_hint" style="margin-top:8px"></div>
     </div>
+    <details class="card" id="xu4_card">
+      <summary><span data-t="xu4_h"></span> <span class="badge warn" data-t="xu4_tag"></span></summary>
+      <div class="mut small" style="margin-bottom:8px" data-t="xu4_warn"></div>
+      <div class="row" style="margin-bottom:8px">
+        <label class="row"><input type="checkbox" id="xu4_unlock"><span data-t="xu4_unlock"></span></label>
+        <span class="sp"></span>
+        <button type="button" id="xu4_read" data-t="xu4_read"></button>
+        <button type="button" id="xu4_unicorn" class="pri" disabled data-t="xu4_unicorn"></button>
+        <button type="button" id="xu4_clean" disabled data-t="xu4_clean"></button>
+        <button type="button" id="xu4_reset" disabled data-t="xu4_reset"></button>
+      </div>
+      <div class="mut small" id="xu4_st" style="margin-bottom:8px"></div>
+      <div id="xu4_regs"></div>
+      <div class="xu4-blocked" id="xu4_blocked" data-t="xu4_blocked"></div>
+      <div class="mut small" style="margin-top:8px" data-t="xu4_credit"></div>
+    </details>
     <div class="card">
       <h2 data-t="other"></h2>
       <div class="row"><label class="row"><span data-t="port"></span><input type="number" id="port" min="1" max="65535" style="width:90px"></label>
@@ -160,7 +187,14 @@ rejected:n=>"La camera ha rifiutato: "+n,fail:"Operazione non riuscita: ",offlin
 nostream:"Stream non disponibile. Controlla la porta in Altro.",peeking:"Profilo salvato",lang:"Lingua",none:"Nessuna regolazione disponibile",
 scr_h:"Schermo stampante",scr_ro:"Sola lettura",scr_tx:"Tocco attivo",scr_toggle:"Consenti tocco remoto (goodix-ts / evdev)",
 scr_ok:p=>"Touch: disponibile ("+p+")",scr_no:"Touch: non rilevato",scr_open:"Apri /screen",emb_open:"Apri /embed",
-scr_hint:u=>"Pannello Fluidd/Mainsail: "+u},
+scr_hint:u=>"Pannello Fluidd/Mainsail: "+u,
+fw_lbl:v=>"FW "+v,fw_warn:"Rilevato firmware patchato 1268: i preset V4L2 calibrati per il 1226 originale differiscono (esposizione, saturazione, nitidezza).",
+xu4_h:"Registri ISP live (XU4)",xu4_tag:"Avanzato / Sperimentale",
+xu4_warn:"Controlli volatili via UVCIOC_CTRL_QUERY (nessun flash firmware). Si azzerano al riavvio/reset USB. Sola lettura finché non abiliti la scrittura. Unicorn 0.0%/0.0% su 1226: Sharpness=0, 0x2132=1, 0x2136=-1 (0xFF), 0x213A=3, 0x2185=56, 0x2186=126, 0x2160..0x2165=[18,34,56,76,92,106]. Curva alta 0x2166..0x216F e 0x2187..0x218B lasciati di fabbrica.",
+xu4_unlock:"Abilita scrittura live",xu4_read:"Leggi registri",xu4_unicorn:"Unicorn 0.0% / 0.0%",xu4_clean:"Preset nitidezza pulita (56 / 126)",xu4_reset:"Reset 1226 (0,0,0,48,64,10,21,42,62,82,100)",
+xu4_unavail:"XU4 non disponibile su questa camera / ambiente.",xu4_saved:"Registro XU4 aggiornato",
+xu4_blocked:"Registri esclusi/bloccati: 0x2130, 0x2134, 0x2138 (guadagni colore sovrascritti dall'ISP) e 0x2108 (livello nero, tinge i neri di rosso).",
+xu4_credit:"Protocollo XU4 e rilevamento bcdDevice documentati da Cartrigger / FlashForge-C5-Modding-Group (opencreator-fs commit 9411426)."},
 en:{peek:"Hold: saved profile",grid:"Grid",stock:"Hold: factory values",peek_s:"Factory values",fit:"Zoom 1:1",shot:"Save photo",
 first_layer:"First layer",prime_tower:"Prime tower",back_left:"Back left corner",tool_docks:"Tool docks",v_save:"Save view",v_del:"Delete view",v_name:"View name (an existing one is updated)",v_zoom:"First zoom the picture on the area you need",
 lamp:"Elgato Key Light (optional)",l_on:"On",l_off:"Off",l_b:"Brightness",l_k:"Colour",l_warm:"Warm",l_day:"Daylight",l_bright:"Bright",l_host:"Lamp IP",l_port:"Lamp port",connect:"Connect",l_none:"If you have this Wi-Fi lamp near the printer, type its IP to control it from here.",l_ok:"Lamp connected. To remove it, empty the IP and press Connect.",l_no:e=>"The lamp is not answering ("+e+").",hist:"Brightness, from dark (left) to light (right)",
@@ -181,7 +215,14 @@ rejected:n=>"The camera refused: "+n,fail:"Failed: ",offline:"The plugin is not 
 nostream:"Stream not available. Check the port under Other.",peeking:"Saved profile",lang:"Language",none:"No controls available",
 scr_h:"Printer screen",scr_ro:"Read-only",scr_tx:"Touch active",scr_toggle:"Allow remote touch (goodix-ts / evdev)",
 scr_ok:p=>"Touch: available ("+p+")",scr_no:"Touch: not found",scr_open:"Open /screen",emb_open:"Open /embed",
-scr_hint:u=>"Fluidd/Mainsail panel: "+u}};
+scr_hint:u=>"Fluidd/Mainsail panel: "+u,
+fw_lbl:v=>"FW "+v,fw_warn:"Patched camera firmware 1268 detected: V4L2 presets tuned for stock 1226 differ (exposure, saturation, sharpness).",
+xu4_h:"Live ISP Registers (XU4)",xu4_tag:"Advanced / Experimental",
+xu4_warn:"Volatile controls via UVCIOC_CTRL_QUERY (no firmware flashing). Resets on power cycle / USB reset. Read-only until live writes are enabled. Unicorn 0.0%/0.0% on stock 1226: Sharpness=0, 0x2132=1, 0x2136=-1 (0xFF), 0x213A=3, 0x2185=56, 0x2186=126, 0x2160..0x2165=[18,34,56,76,92,106]. Upper curve 0x2166..0x216F and 0x2187..0x218B left at stock.",
+xu4_unlock:"Enable live writes",xu4_read:"Read registers",xu4_unicorn:"Unicorn 0.0% / 0.0%",xu4_clean:"Clean edge preset (56 / 126)",xu4_reset:"Factory ref 1226 (0,0,0,48,64,10,21,42,62,82,100)",
+xu4_unavail:"XU4 unavailable on this camera / host.",xu4_saved:"XU4 register updated",
+xu4_blocked:"Explicitly blocked dead-end registers: 0x2130, 0x2134, 0x2138 (color gains overwritten by ISP) and 0x2108 (black level turns blacks red).",
+xu4_credit:"XU4 protocol and bcdDevice detection documented by Cartrigger / FlashForge-C5-Modding-Group (opencreator-fs commit 9411426)."}};
 const NAMES={9963776:"Luminosità",9963777:"Contrasto",9963778:"Saturazione",9963779:"Tinta",9963788:"Bianco automatico",9963792:"Gamma",9963795:"Guadagno",9963800:"Frequenza di rete (anti-sfarfallio)",9963802:"Temperatura del bianco (K)",9963803:"Nitidezza",9963804:"Compensazione controluce",10094849:"Modalità esposizione",10094850:"Esposizione",10094851:"Fotogrammi variabili",10094858:"Messa a fuoco",10094860:"Messa a fuoco automatica"};
 const MENU_IT={9963800:{0:"Spento"},10094849:{0:"Automatica",1:"Manuale",2:"Priorità tempi",3:"Automatica (diaframma fisso)"}};
 /* exposure first, then white, then the rest */
@@ -245,6 +286,10 @@ function render(){
   $("ver").textContent="v"+S.version;
   $("mode").hidden=$("st").hidden=false;$("mode").textContent=t(S.mode);
   $("st").textContent=t(S.camera?"cam_ok":"cam_no");$("st").className="badge "+(S.camera?"ok":"bad");$("st").title=S.camera_error||S.device;
+  {const fw=S.firmware,fb=$("fw"),fwW=$("fw_warn");
+   if(fw&&fw.detected&&fw.bcd_device){fb.hidden=false;fb.textContent=t("fw_lbl",fw.bcd_device);fb.className="badge"+(fw.patched_1268?" warn":"");fb.title="USB "+fw.vendor+":"+(fw.product||"----")+" bcdDevice "+fw.bcd_device}
+   else fb.hidden=true;
+   fwW.hidden=!(fw&&fw.patched_1268);if(!fwW.hidden)fwW.textContent=t("fw_warn")}
   /* controls */
   const box=$("ctls"),list=[...S.controls].sort((a,b)=>{const i=ORDER.indexOf(a.id),k=ORDER.indexOf(b.id);return(i<0?99:i)-(k<0?99:k)});
   const key=list.map(c=>c.id).join();
@@ -368,6 +413,64 @@ function next(){const b="http://"+location.hostname+":"+S.config.camera_port;
   if(tryN===0)cam.src=b+"/stream?dual_final_frames=1&advance_headers=1";else if(tryN===1)cam.src=b+"/?action=stream";else cam.src="/frame?"+Date.now()}
 cam.onerror=()=>{tryN++;if(tryN>2){$("nocam").hidden=false;poll=setTimeout(stream,10000)}else next()};
 cam.onload=()=>{$("nocam").hidden=true;if(tryN===2){clearTimeout(poll);poll=setTimeout(next,700)}};
+function stopStream(){clearTimeout(poll);poll=null;cam.removeAttribute("src")}
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden)stopStream();
+  else{stream();refresh(0);refreshScreenStatus()}});
+window.addEventListener("pageshow",e=>{
+  if(e.persisted||!cam.getAttribute("src")){stream();refresh(0);refreshScreenStatus()}});
+
+/* experimental UVC XU4 live ISP registers (read-only until unlocked) */
+let xu4Data=null;
+function xu4Render(){
+  const box=$("xu4_regs"),st=$("xu4_st"),unlocked=$("xu4_unlock").checked;
+  $("xu4_reset").disabled=$("xu4_clean").disabled=$("xu4_unicorn").disabled=!unlocked||!(xu4Data&&xu4Data.available);
+  box.textContent="";
+  if(!xu4Data){st.textContent="";return}
+  st.textContent=xu4Data.available?"XU"+xu4Data.unit+" (CS"+xu4Data.selector_addr+"/CS"+xu4Data.selector_data+")":(xu4Data.error||t("xu4_unavail"));
+  for(const rg of(xu4Data.registers||[])){
+    const rowEl=el("div",{className:"ctl"+(unlocked&&rg.readable?"":" off")});
+    const lab=el("label",{htmlFor:"xu4_"+rg.addr,textContent:rg.name+" ("+rg.addr+")"});
+    const nEl=el("div",{className:"n"},lab);
+    const numIn=el("input",{type:"number",id:"xu4_"+rg.addr,min:rg.min,max:rg.max,step:1,value:rg.readable?rg.value:"",disabled:!unlocked||!rg.readable});
+    const rng=el("input",{type:"range",min:rg.min,max:rg.max,step:1,value:rg.readable?rg.value:rg.stock_1226,disabled:!unlocked||!rg.readable});
+    const send=async v=>{
+      const x=Math.min(rg.max,Math.max(rg.min,Math.round(v)));
+      try{const j=await api("/api/xu4",{addr:rg.addr,value:x});xu4Data=j;toast(t("xu4_saved"));xu4Render()}
+      catch(e){toast(e.message,1)}};
+    numIn.onchange=()=>{if(numIn.value!==""&&isFinite(+numIn.value))send(+numIn.value)};
+    rng.oninput=()=>{numIn.value=rng.value};
+    rng.onchange=()=>send(+rng.value);
+    const vEl=el("div",{className:"v"},numIn);
+    const hint=el("div",{className:"h mut small",textContent:rg.note+" ["+rg.min+".."+rg.max+"]"});
+    rowEl.append(nEl,vEl,rng,hint);
+    box.append(rowEl)}}
+async function xu4Load(){
+  try{xu4Data=await api("/api/xu4");xu4Render()}
+  catch(e){xu4Data={available:false,error:e.message,registers:[]};xu4Render()}}
+$("xu4_card").addEventListener("toggle",()=>{if($("xu4_card").open&&!xu4Data)xu4Load()});
+$("xu4_read").onclick=xu4Load;
+$("xu4_unlock").onchange=xu4Render;
+$("xu4_unicorn").onclick=async()=>{
+  if(!xu4Data||!$("xu4_unlock").checked)return;
+  const U=[["0x2132",1],["0x2136",-1],["0x213A",3],["0x2185",56],["0x2186",126],
+           ["0x2160",18],["0x2161",34],["0x2162",56],["0x2163",76],["0x2164",92],["0x2165",106]];
+  for(const[addr,val]of U){
+    try{xu4Data=await api("/api/xu4",{addr,value:val})}
+    catch(e){toast(e.message,1);return}}
+  toast(t("xu4_saved"));xu4Render()};
+$("xu4_clean").onclick=async()=>{
+  if(!xu4Data||!$("xu4_unlock").checked)return;
+  for(const[addr,val]of[["0x2185",56],["0x2186",126]]){
+    try{xu4Data=await api("/api/xu4",{addr,value:val})}
+    catch(e){toast(e.message,1);return}}
+  toast(t("xu4_saved"));xu4Render()};
+$("xu4_reset").onclick=async()=>{
+  if(!xu4Data||!$("xu4_unlock").checked)return;
+  for(const rg of(xu4Data.registers||[])){
+    try{xu4Data=await api("/api/xu4",{addr:rg.addr,value:rg.stock_1226})}
+    catch(e){toast(e.message,1);break}}
+  toast(t("xu4_saved"));xu4Render()};
 
 /* zoom */
 let z=1,x=0,y=0,pd=0,moved=false,lastTap=0;const view=$("view"),zbadge=$("zbadge"),pts=new Map();

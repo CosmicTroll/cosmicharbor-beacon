@@ -692,6 +692,8 @@ int http_request(const char *method, const char *url, const char *headers, const
     ssize_t n;
     long long deadline = now_ms() + (long long)timeout_s * 1000;
     size_t hdr_len;
+    int body_has_cl = 0;
+    unsigned long long body_content_len = 0;
 
     memset(r, 0, sizeof(*r));
     if (!starts_with(url, "http://")) {
@@ -819,9 +821,13 @@ int http_request(const char *method, const char *url, const char *headers, const
                     *he = saved;
                 }
             }
-            if (got_hdr && has_cl && resp.n >= hdr_len_early &&
-                (unsigned long long)(resp.n - hdr_len_early) >= content_len)
-                break;
+            if (got_hdr && has_cl) {
+                body_has_cl = 1;
+                body_content_len = content_len;
+                if (resp.n >= hdr_len_early &&
+                    (unsigned long long)(resp.n - hdr_len_early) >= content_len)
+                    break;
+            }
         }
     }
     close(fd);
@@ -847,7 +853,7 @@ int http_request(const char *method, const char *url, const char *headers, const
             if (strncasecmp(line + 2, "content-type:", 13) == 0) {
                 const char *v = line + 2 + 13;
                 size_t k = 0;
-                while (*v == ' ')
+                while (*v == ' ' || *v == '\t')
                     v++;
                 while (v[k] && v[k] != '\r' && k < sizeof(r->ctype) - 1) {
                     r->ctype[k] = v[k];
@@ -860,6 +866,8 @@ int http_request(const char *method, const char *url, const char *headers, const
         *hdr_end = saved;
     }
     r->len = resp.n - hdr_len;
+    if (body_has_cl && (unsigned long long)r->len > body_content_len)
+        r->len = (size_t)body_content_len;
     if (r->len > max_body)
         r->len = max_body + 1; /* tells the caller it was truncated/too big */
     r->body = malloc(r->len + 1);
