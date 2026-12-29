@@ -33,7 +33,7 @@
 #define malloc_trim(x) ((void)(x))           /* musl gives memory back by itself */
 #endif
 
-#define VERSION "0.2.0"
+#define VERSION "0.3.1"
 #define WEB_PORT 8796
 #define MAX_BODY 65536
 #define MAX_CONN 12
@@ -352,6 +352,11 @@ static void reply_state(int fd, Json *errors)
     jset(j, "device", jstr(DEV));
     jset(j, "camera", jbool(n >= 0));
     if (n < 0) jset(j, "camera_error", jstr(strerror(e)));
+    {
+        CamFw fw;
+        (void)cam_read_fw(&fw);
+        jset(j, "firmware", cam_fw_json(&fw));
+    }
     jset(j, "controls", n >= 0 ? cam_json(DEV, c, n) : jarr());
     pthread_mutex_lock(&mu);
     jset(j, "config", json_dup(CFG));
@@ -1168,6 +1173,67 @@ static void post(Req *q)
         json_free(j);
         return;
     }
+    if (!strcmp(p, "/api/xu4")) {
+        const Json *ja = jget(j, "addr"), *jv = jget(j, "value");
+        const Xu4RegDef *def;
+        const char *why;
+        unsigned long parsed = 0;
+        long long val = 0;
+        int rb = 0, has_rb = 0;
+        char *ep = NULL;
+
+        if (!ja || !jv || jto_int(jv, &val)) {
+            json_free(j);
+            reply_err(q->fd, 400, "addr and integer value required");
+            return;
+        }
+        if (ja->t == J_STR && ja->s) {
+            parsed = strtoul(ja->s, &ep, 0);
+            if (!ep || *ep || ep == ja->s || parsed > 0xffffUL) {
+                json_free(j);
+                reply_err(q->fd, 400, "invalid register address");
+                return;
+            }
+        } else if (ja->t == J_INT && ja->i >= 0 && ja->i <= 0xffffLL) {
+            parsed = (unsigned long)ja->i;
+        } else {
+            json_free(j);
+            reply_err(q->fd, 400, "invalid register address");
+            return;
+        }
+        if ((why = xu4_blocked_reason((uint16_t)parsed)) != NULL) {
+            json_free(j);
+            reply_err(q->fd, 403, why);
+            return;
+        }
+        if (!(def = xu4_find_def((uint16_t)parsed))) {
+            json_free(j);
+            reply_err(q->fd, 403, "register is not in the experimental XU4 allowlist");
+            return;
+        }
+        if (val < def->min || val > def->max) {
+            char msg[128];
+            snprintf(msg, sizeof(msg), "value out of range for 0x%04X (%d..%d)", def->addr, def->min, def->max);
+            json_free(j);
+            reply_err(q->fd, 400, msg);
+            return;
+        }
+        if (xu4_write_reg(DEV, def->addr, (int)val, &rb) < 0) {
+            int err = errno;
+            json_free(j);
+            reply_err(q->fd, err == ENOENT || err == ENODEV ? 503 : 502, strerror(err));
+            return;
+        }
+        has_rb = 1;
+        json_free(j);
+        {
+            Json *out = xu4_state_json(DEV);
+            jset(out, "ok", jbool(1));
+            if (has_rb) jset(out, "readback", jint(rb));
+            reply_json(q->fd, 200, out);
+        }
+        return;
+    }
     if (!strcmp(p, "/api/set")) {                          /* {"controls":{"id":value}}: only on the camera */
         if (!(v = clean_values(jget(j, "controls")))) { json_free(j); reply_err(q->fd, 400, "no values"); return; }
         set_recheck(0);
@@ -1291,6 +1357,7 @@ static void handle(Req *q)
         } else if (!strcmp(q->path, "/screen/frame")) reply_screen_frame(q->fd, parse_screen_rot(qs));
         else if (!strcmp(q->path, "/screen/status")) reply_screen_status(q->fd);
         else if (!strcmp(q->path, "/api/fps")) reply_fps(q->fd);
+        else if (!strcmp(q->path, "/api/xu4")) reply_json(q->fd, 200, xu4_state_json(DEV));
         else if (!strcmp(q->path, "/api/state")) reply_state(q->fd, NULL);
         else if (!strcmp(q->path, "/api/light")) light(q->fd, NULL);
         else if (!strcmp(q->path, "/frame")) frame(q->fd);

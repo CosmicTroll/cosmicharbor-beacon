@@ -15,8 +15,12 @@ body{margin:0;padding:8px;background:var(--bg);color:var(--txt);font:12.5px/1.35
 .tab:hover:not(.active){color:var(--txt)}
 .tab.active{background:var(--acc);color:#12151a}
 .pane{display:flex;flex-direction:column;gap:8px}
-#view{position:relative;aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
-#cam{width:100%;height:100%;object-fit:contain;display:block;-webkit-user-drag:none}
+#view{position:relative;aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden;border:1px solid var(--line);touch-action:pan-y;user-select:none}
+#view.z{touch-action:none;cursor:grab}
+#view.z.drag{cursor:grabbing}
+#cam{width:100%;height:100%;object-fit:contain;display:block;transform-origin:0 0;-webkit-user-drag:none;user-select:none}
+#zbadge{position:absolute;right:7px;top:7px;padding:1px 7px;border-radius:999px;background:#12151acc;border:1px solid var(--line);color:var(--txt);font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;cursor:pointer;z-index:2}
+#zbadge:hover{border-color:var(--acc);color:var(--acc)}
 #nocam{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:12px;color:var(--mut);font-size:12px;background:#000c}
 #dot,#sdot{position:absolute;left:7px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--mut);box-shadow:0 0 0 2px #0009}
 #dot.ok,#sdot.ok{background:var(--ok)}#dot.bad,#sdot.bad{background:var(--bad)}
@@ -66,6 +70,7 @@ a.btn:hover{color:var(--txt)}
     <div id="view">
       <img id="cam" alt="" draggable="false">
       <span id="dot"></span>
+      <button type="button" id="zbadge" hidden></button>
       <span id="fps" hidden></span>
       <div id="nocam" hidden></div>
     </div>
@@ -130,7 +135,7 @@ offline:"Plugin not answering",fail:"Failed: ",rejected:n=>"Refused: "+n,
 labelRo:"Read-only",labelTx:"Touch active",modeRo:"Read-only",modeTx:"Touch active",
 touch:"Touch",touchHint:"Toggle remote touch input",noTouch:"Touchscreen not detected",
 refresh:"Refresh",rotate:"Rotate",scr_ok:"Screen connected",scr_no:"Screen unavailable",
-noscr:"Screen mirror unavailable",touchErr:"Could not update touch mode"},
+noscr:"Screen mirror unavailable",touchErr:"Could not update touch mode",z_reset:"Reset zoom"},
 it:{tabCam:"Camera",tabScr:"Schermo",open:"Apri tuner completo",openScr:"Schermo intero",profile:"Profilo",noprof:"Nessun profilo",
 exp:"Esposizione",bri:"Luminosità",wb:"Bilanciamento bianco",auto:"Auto",man:"Manuale",
 lamp:"Key Light",l_on:"Accesa",l_off:"Spenta",l_warm:"Calda",l_day:"Giorno",l_bright:"Forte",
@@ -139,7 +144,7 @@ offline:"Il plugin non risponde",fail:"Errore: ",rejected:n=>"Rifiutato: "+n,
 labelRo:"Sola lettura",labelTx:"Tocco attivo",modeRo:"Sola lettura",modeTx:"Tocco attivo",
 touch:"Tocco",touchHint:"Attiva o disattiva il tocco remoto",noTouch:"Touchscreen non rilevato",
 refresh:"Aggiorna",rotate:"Ruota",scr_ok:"Schermo collegato",scr_no:"Schermo non disponibile",
-noscr:"Mirror schermo non disponibile",touchErr:"Impossibile aggiornare la modalità tocco"}};
+noscr:"Mirror schermo non disponibile",touchErr:"Impossibile aggiornare la modalità tocco",z_reset:"Ripristina zoom"}};
 
 const TAB_KEY="oc-embed-tab",ROTS=[90,180,270,0],ROT_KEY="oc-screen-rot",MOVE_MS=40;
 const qs=new URLSearchParams(location.search);
@@ -506,10 +511,59 @@ function stopTimers(){
   stopActiveMedia();
   clearInterval(stateT);stateT=null;
   clearInterval(lampT);lampT=null}
+
+/* client-side camera zoom & pan (Camera tab only; never touches Screen/Goodix input) */
+let cz=1,cx=0,cy=0,cpd=0,cmoved=false,clastTap=0;
+const cview=$("view"),ccam=$("cam"),zbadge=$("zbadge"),cpts=new Map();
+ccam.ondragstart=e=>e.preventDefault();
+function cplace(){
+  if(cz<=1.005){cz=1;cx=0;cy=0}
+  const w=cview.clientWidth,h=cview.clientHeight;
+  cx=Math.min(0,Math.max(w-w*cz,cx));cy=Math.min(0,Math.max(h-h*cz,cy));
+  ccam.style.transform=cz===1?"":`translate(${cx}px,${cy}px) scale(${cz})`;
+  cview.classList.toggle("z",cz>1);if(cz===1)cview.classList.remove("drag");
+  zbadge.hidden=cz===1;
+  if(cz>1){zbadge.textContent=cz.toFixed(1)+"× ↺";zbadge.title=t("z_reset")}}
+function czoom(f,px,py){
+  const n=Math.min(6,Math.max(1,cz*f));
+  cx=px-(px-cx)*n/cz;cy=py-(py-cy)*n/cz;cz=n;cplace()}
+const cpos=e=>{const r=cview.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+cview.addEventListener("wheel",e=>{
+  if(tab!=="camera")return;
+  e.preventDefault();czoom(e.deltaY<0?1.2:1/1.2,...cpos(e))},{passive:false});
+cview.ondblclick=e=>{
+  if(tab!=="camera"||e.target===zbadge)return;
+  cz>1?(cz=1,cplace()):czoom(2.5,...cpos(e))};
+cview.onpointerdown=e=>{
+  if(tab!=="camera"||e.target===zbadge)return;
+  cpts.set(e.pointerId,cpos(e));cmoved=false;
+  if(cz>1){try{cview.setPointerCapture(e.pointerId)}catch(err){}cview.classList.add("drag")}
+  cpd=0};
+cview.onpointermove=e=>{
+  if(tab!=="camera"||!cpts.has(e.pointerId))return;
+  const o=cpts.get(e.pointerId),p=cpos(e);cpts.set(e.pointerId,p);
+  if(Math.hypot(p[0]-o[0],p[1]-o[1])>2)cmoved=true;
+  if(cpts.size===2){
+    const[a,b]=[...cpts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);
+    if(cpd)czoom(d/cpd,(a[0]+b[0])/2,(a[1]+b[1])/2);cpd=d
+  }else if(cz>1){cx+=p[0]-o[0];cy+=p[1]-o[1];cplace()}};
+cview.onpointerup=cview.onpointercancel=cview.onpointerleave=e=>{
+  const wasTap=tab==="camera"&&e.type==="pointerup"&&e.pointerType==="touch"&&cpts.size===1&&!cmoved;
+  cpts.delete(e.pointerId);if(!cpts.size)cview.classList.remove("drag");cpd=0;
+  if(wasTap){
+    const now=Date.now();
+    if(now-clastTap<300){cz>1?(cz=1,cplace()):czoom(2.5,...cpos(e));clastTap=0}
+    else clastTap=now}};
+zbadge.onpointerdown=e=>e.stopPropagation();
+zbadge.onclick=e=>{e.stopPropagation();cz=1;cplace()};
+window.addEventListener("resize",cplace);
 window.addEventListener("blur",releaseActive);
 document.addEventListener("visibilitychange",()=>{
   if(document.hidden)stopTimers();
   else{refreshState(0);if(S&&S.config.light_host)lampGo(null);startTimers()}});
+window.addEventListener("pageshow",ev=>{
+  if(ev.persisted||(!document.hidden&&!stateT)){
+    refreshState(0);if(S&&S.config.light_host)lampGo(null);startTimers()}});
 (async()=>{
   L=(navigator.language||"en").toLowerCase().startsWith("it")?"it":"en";
   applyLabels();
