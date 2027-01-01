@@ -37,16 +37,23 @@ a.btn{font-size:11px;color:var(--mut);padding:4px 7px}
 #view{position:relative;flex:1;min-height:0;background:#000;border-radius:8px;overflow:hidden;border:1px solid var(--line);touch-action:pan-y;user-select:none}
 #view.z{touch-action:none;cursor:grab}
 #view.z.drag{cursor:grabbing}
-#cam{width:100%;height:100%;object-fit:contain;display:block;transform-origin:0 0;-webkit-user-drag:none;user-select:none}
+#stage{position:relative;z-index:1;width:100%;height:100%;transform-origin:0 0}
+#cam{position:relative;z-index:1;width:100%;height:100%;object-fit:contain;display:block;-webkit-user-drag:none;user-select:none}
+#bed_svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;display:block;overflow:visible}
+#bed_svg.aligning{pointer-events:auto;touch-action:none}
+.c-handle{cursor:grab;pointer-events:all}
+.c-handle:active{cursor:grabbing}
 #ov_canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
-#ov_guides{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+#ov_guides{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;display:block}
 #ov_hud{position:absolute;left:7px;bottom:7px;padding:4px 7px;border-radius:6px;background:#000000b8;border:1px solid #ffffff22;color:#f0f4f8;font:10.5px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none;z-index:4;max-width:74%;white-space:pre-line}
-#ov_mark{position:absolute;right:8px;top:30px;opacity:.55;pointer-events:none;z-index:4;display:flex;align-items:center;gap:4px;font:600 9.5px/1 system-ui,sans-serif;letter-spacing:.08em;color:#fff;text-shadow:0 1px 3px #000}
+#tl_bar{position:absolute;left:7px;top:6px;display:flex;align-items:center;gap:6px;z-index:5;pointer-events:none}
+#ov_mark{opacity:.78;display:inline-flex;align-items:center;gap:3px;font:700 9.5px/1 system-ui,sans-serif;letter-spacing:.08em;color:#fff;text-shadow:0 1px 3px #000,0 0 6px #000c}
 #pip{position:absolute;right:7px;top:7px;width:30%;aspect-ratio:16/9;background:#000;border:1px solid var(--acc);border-radius:5px;overflow:hidden;z-index:4;pointer-events:none;box-shadow:0 2px 8px #000a}
 #pip_c{width:100%;height:100%;display:block}
-#dot,#sdot{position:absolute;left:7px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--mut);box-shadow:0 0 0 2px #0009;z-index:5}
+#dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--mut);box-shadow:0 0 0 2px #0009}
+#sdot{position:absolute;left:7px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--mut);box-shadow:0 0 0 2px #0009;z-index:5}
 #dot.ok,#sdot.ok{background:var(--ok)}#dot.bad,#sdot.bad{background:var(--bad)}
-#zbadge{position:absolute;left:22px;top:5px;padding:1px 6px;border-radius:999px;background:#101419cc;border:1px solid var(--line);color:var(--txt);font:10.5px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer;z-index:5}
+#zbadge{pointer-events:auto;padding:1px 6px;border-radius:999px;background:#101419cc;border:1px solid var(--line);color:var(--txt);font:10.5px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer}
 #fps{position:absolute;right:7px;bottom:7px;padding:1px 6px;border-radius:999px;background:#000c;border:1px solid #ffffff26;color:#e8ecf2;font:10.5px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none;z-index:5}
 #nocam{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:12px;color:var(--mut);font-size:12px;background:#000c;z-index:6}
 
@@ -109,6 +116,7 @@ a.btn{font-size:11px;color:var(--mut);padding:4px 7px}
     </div>
     <span class="sp"></span>
     <span class="pill" id="gc_pill" hidden>GC200</span>
+    <button type="button" class="btn" id="snap_btn" title="Save clean PNG snapshot" style="padding:3px 7px;cursor:pointer">📷</button>
     <a class="btn" href="/" target="_blank" rel="noopener">Full ↗</a>
   </div>
 
@@ -116,39 +124,36 @@ a.btn{font-size:11px;color:var(--mut);padding:4px 7px}
   <div class="pane-cam" id="pane_cam">
     <div class="top-half">
       <div id="view">
-        <img id="cam" alt="" draggable="false">
+        <div id="stage">
+          <img id="cam" alt="" draggable="false">
+          <svg id="bed_svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" style="display:none">
+            <g id="g_mesh" style="display:none" visibility="hidden"></g>
+            <g id="g_opt" style="display:none" visibility="hidden"></g>
+            <g id="g_model" style="display:none" visibility="hidden"></g>
+            <g id="g_calib" style="display:none" visibility="hidden"></g>
+          </svg>
+        </div>
         <canvas id="ov_canvas"></canvas>
-        <svg id="ov_guides" viewBox="0 0 160 90" preserveAspectRatio="xMidYMid meet" hidden>
-          <!-- Fluidd 16:9 outer safe zone -->
-          <rect x="3" y="3" width="154" height="84" fill="none" stroke="#95a0b2" stroke-opacity=".55" stroke-width=".6" stroke-dasharray="2.5 2"/>
-          <!-- TikTok 9:16 vertical crop guide (center 50.6 wide) -->
-          <rect x="54.7" y="1" width="50.6" height="88" fill="none" stroke="#ff7a1a" stroke-opacity=".85" stroke-width=".8" stroke-dasharray="3 2"/>
-          <text x="56.5" y="6.5" fill="#ff7a1a" font-size="3.6" font-family="ui-monospace,monospace">9:16</text>
-          <!-- Green optimal cam-view print zone (front-left of center) -->
-          <rect x="28" y="38" width="44" height="32" rx="2" fill="#2ecc711a" stroke="#2ecc71" stroke-opacity=".85" stroke-width=".75"/>
-          <text x="30" y="43" fill="#2ecc71" font-size="3.4" font-family="ui-monospace,monospace">OPT</text>
-          <!-- Bed-mesh / footprint ghost -->
-          <g id="g_mesh" hidden>
-            <polygon points="22,74 138,74 124,26 36,26" fill="#38bdf818" stroke="#38bdf8" stroke-opacity=".65" stroke-width=".65"/>
-            <line x1="29" y1="50" x2="131" y2="50" stroke="#38bdf8" stroke-opacity=".35" stroke-width=".4"/>
-            <line x1="80" y1="26" x2="80" y2="74" stroke="#38bdf8" stroke-opacity=".35" stroke-width=".4"/>
-          </g>
-          <!-- Finished-model ghost wireframe silhouette -->
-          <g id="g_model" hidden>
-            <polygon points="62,68 98,68 94,40 66,40" fill="#a78bfa18" stroke="#a78bfa" stroke-opacity=".78" stroke-width=".7" stroke-dasharray="1.8 1.4"/>
-            <polygon points="66,40 94,40 88,33 72,33" fill="#a78bfa12" stroke="#a78bfa" stroke-opacity=".7" stroke-width=".6"/>
+        <!-- Screen-space safe zones (stay outside #stage pan/zoom transform) -->
+        <svg id="ov_guides" viewBox="0 0 160 90" preserveAspectRatio="xMidYMid meet" style="display:none">
+          <g id="g_safe" style="display:none" visibility="hidden">
+            <rect x="2.5" y="2.5" width="155" height="85" fill="none" stroke="#cbd5e1" stroke-opacity=".7" stroke-width=".85" stroke-dasharray="3 2"/>
+            <rect x="54.7" y="1" width="50.6" height="88" fill="none" stroke="#ff7a1a" stroke-opacity=".95" stroke-width="1.15" stroke-dasharray="3.2 2"/>
+            <text x="56.8" y="6.8" fill="#ff7a1a" font-size="4.2" font-weight="700" font-family="ui-monospace,monospace">9:16</text>
           </g>
         </svg>
-        <div id="pip" hidden><canvas id="pip_c" width="160" height="90"></canvas></div>
+        <div id="pip" hidden><canvas id="pip_c" width="240" height="135"></canvas></div>
         <div id="ov_hud" hidden></div>
-        <div id="ov_mark" hidden>
-          <svg width="11" height="14" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true">
-            <path d="M5 1h2l1 3H4l1-3zm-1 4h4l1.2 9H2.8L4 5zM1 14.5h10v1.5H1v-1.5z"/>
-          </svg>
-          <span>CH</span>
+        <div id="tl_bar">
+          <span id="dot"></span>
+          <div id="ov_mark" hidden>
+            <svg width="10" height="13" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true">
+              <path d="M5 1h2l1 3H4l1-3zm-1 4h4l1.2 9H2.8L4 5zM1 14.5h10v1.5H1v-1.5z"/>
+            </svg>
+            <span>CH</span>
+          </div>
+          <button type="button" id="zbadge" hidden></button>
         </div>
-        <span id="dot"></span>
-        <button type="button" id="zbadge" hidden></button>
         <span id="fps" hidden></span>
         <div id="nocam" hidden>Stream unavailable</div>
       </div>
@@ -248,11 +253,21 @@ a.btn{font-size:11px;color:var(--mut);padding:4px 7px}
         <div id="pg_3" hidden style="display:flex;flex-direction:column;gap:6px">
           <div class="card">
             <label class="tog"><span>Telemetry HUD<small>Temps, fan RPM, progress over video</small></span><input type="checkbox" data-ov="telemetry_hud"></label>
-            <label class="tog"><span>Nozzle-Cam PiP<small>Zoomed corner crop (GC200-ready)</small></span><input type="checkbox" data-ov="nozzle_pip"></label>
+            <label class="tog"><span>Nozzle-Cam PiP<small>Smooth rAF mirror from live feed</small></span><input type="checkbox" data-ov="nozzle_pip"></label>
             <label class="tog"><span>Safe-Zone &amp; Framing Guides<small>TikTok 9:16, Fluidd 16:9, green optimal zone</small></span><input type="checkbox" data-ov="safe_zones"></label>
             <label class="tog"><span>Clipping Heatmap<small>Red blown whites / blue crushed blacks</small></span><input type="checkbox" data-ov="clipping_heatmap"></label>
-            <label class="tog"><span>Bed-Mesh / Footprint Ghost<small>Adaptive bed overlay guide</small></span><input type="checkbox" data-ov="bed_mesh_ghost"></label>
-            <label class="tog"><span>Finished-Model Ghost<small>Silhouette reference overlay</small></span><input type="checkbox" data-ov="model_ghost"></label>
+            <label class="tog"><span>Bed-Mesh / Footprint Ghost<small>Perspective-projected 4×4 grid (tracks live Z)</small></span><input type="checkbox" data-ov="bed_mesh_ghost"></label>
+            <label class="tog"><span>Finished-Model Ghost<small>Perspective wireframe prism sitting flat on plate</small></span><input type="checkbox" data-ov="model_ghost"></label>
+            <label class="tog"><span>Align Bed (2-Plane Z Calib)<small id="calib_st">Preset: C5 Pro left-wall (drag 4 corners on plate)</small></span><input type="checkbox" id="cb_align"></label>
+            <div id="calib_bar" hidden style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:4px 0 2px">
+              <button type="button" class="mini on" id="c_plane_hi">High Z (0)</button>
+              <button type="button" class="mini" id="c_plane_lo">Low Z (100)</button>
+              <button type="button" class="mini pri" id="c_save_plane">Save Plane</button>
+              <button type="button" class="mini" id="c_rot" title="Rotate bed XY axis mapping without re-dragging corners">Axis: 270°</button>
+              <button type="button" class="mini" id="c_reset">Reset</button>
+              <span id="c_z_read" style="font-size:10.5px;color:var(--mut);margin-left:auto;font-family:ui-monospace,monospace">Z: --</span>
+              <span id="c_hint" style="flex-basis:100%;font-size:10.5px;color:var(--mut);line-height:1.25;padding-top:1px">Drag all 4 corners onto the gold plate edges.</span>
+            </div>
             <label class="tog"><span>CH Lighthouse Watermark<small>Subtle corner badge</small></span><input type="checkbox" data-ov="watermark"></label>
             <label class="tog"><span>GC200 Hardware Accel<small id="gc_info">Checking /dev/c5_2d...</small></span><input type="checkbox" data-ov="gc200_accel"></label>
             <div class="row" style="margin-top:4px">
@@ -365,20 +380,29 @@ function render(){
   $("row_shp").hidden=!cShp;if(cShp){$("v_shp").textContent=String(cShp.value);syncRange($("s_shp"),cShp)}
 
   // GC200 status badge
-  const g=S.gc200;
-  const gp=$("gc_pill");
-  if(g){
-    gp.hidden=false;
-    if(g.available&&g.enabled){gp.textContent="GC200 ON";gp.className="pill ok"}
-    else if(g.available){gp.textContent="GC200 OFF";gp.className="pill"}
-    else{gp.textContent="CPU";gp.className="pill warn"}
-    $("gc_info").textContent=g.available
-      ?`c5_2d v${g.version} ready (2D-only${g.last_blit_ms!=null?", "+g.last_blit_ms.toFixed(1)+" ms":""})`
-      :`Fallback CPU/browser (${g.error||"no /dev/c5_2d"})`;
-  }
+  renderGcPill();
   applyOverlaysUI();
   applyTouchUI();
   renderLamp();
+}
+
+function renderGcPill(){
+  const g=S&&S.gc200;
+  const gp=$("gc_pill");
+  if(!g){
+    gp.hidden=false;
+    gp.textContent=OV.gc200_accel?"GC200 ON":"GC200 OFF";
+    gp.className=OV.gc200_accel?"pill ok":"pill";
+    return;
+  }
+  const en=(typeof g.enabled==="boolean")?g.enabled:!!OV.gc200_accel;
+  gp.hidden=false;
+  if(g.available&&en){gp.textContent="GC200 ON";gp.className="pill ok"}
+  else if(g.available){gp.textContent="GC200 OFF";gp.className="pill"}
+  else{gp.textContent="CPU";gp.className="pill warn"}
+  $("gc_info").textContent=g.available
+    ?`c5_2d v${g.version} ready (2D-only${g.last_blit_ms!=null?", "+g.last_blit_ms.toFixed(1)+" ms":""})`
+    :`Fallback CPU/browser (${g.error||"no /dev/c5_2d"})`;
 }
 
 function renderLamp(){
@@ -419,31 +443,712 @@ $("l_warm").onclick=()=>lampGo({on:1,brightness:40,kelvin:3200});
 $("l_day").onclick=()=>lampGo({on:1,brightness:65,kelvin:5200});
 $("l_bright").onclick=()=>lampGo({on:1,brightness:100,kelvin:5600});
 
+// ---------------- 4-corner perspective homography + 2-plane Z calibration ----------------
+const BED_CALIB_KEY="cb-bed-calib-v1";
+const SVG_NS="http://www.w3.org/2000/svg";
+/* Default Creator 5 Pro left-wall camera corners at Z=0 (editable preset in localStorage):
+ * order: [BL, BR, FR, FL] corresponding to bed (u,v): (0,0), (1,0), (1,1), (0,1). */
+const DEFAULT_CALIB={
+  z_top:0,
+  z_low:100,
+  high:[[0.19,0.43],[0.59,0.35],[0.85,0.66],[0.49,0.94]],
+  low:null
+};
+function cloneCorners(c){return c.map(pt=>[pt[0],pt[1]])}
+let BED_CALIB={z_top:0,z_low:100,high:cloneCorners(DEFAULT_CALIB.high),low:null};
+try{
+  const sv=JSON.parse(localStorage.getItem(BED_CALIB_KEY)||"null");
+  if(sv&&Array.isArray(sv.high)&&sv.high.length===4){
+    BED_CALIB.z_top=Number.isFinite(+sv.z_top)?+sv.z_top:0;
+    BED_CALIB.z_low=Number.isFinite(+sv.z_low)?+sv.z_low:100;
+    BED_CALIB.high=cloneCorners(sv.high);
+    BED_CALIB.low=(Array.isArray(sv.low)&&sv.low.length===4)?cloneCorners(sv.low):null;
+  }
+}catch(e){}
+function saveBedCalib(){try{localStorage.setItem(BED_CALIB_KEY,JSON.stringify(BED_CALIB))}catch(e){}}
+
+let liveX=null,liveY=null,liveZ=null,alignMode=false,alignPlane="high",dragCorner=-1;
+const CORNER_LABELS=["BL","BR","FR","FL"];
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+
+/* Axis orientation presets mapping Klipper (u=x/256, v=y/256) to [BL, BR, FR, FL].
+   Default 270° matches C5 Pro left-wall camera: BL=(0,1), BR=(1,1), FR=(1,0), FL=(0,0). */
+const BED_ROT_SRC={
+  0:[[0,0],[1,0],[1,1],[0,1]],
+  90:[[1,0],[1,1],[0,1],[0,0]],
+  180:[[1,1],[0,1],[0,0],[1,0]],
+  270:[[0,1],[1,1],[1,0],[0,0]]
+};
+function bedRot(){
+  const r=Number(BED_CALIB.rot);
+  return (r===0||r===90||r===180||r===270)?r:270;
+}
+function updateRotBtn(){
+  const b=$("c_rot");
+  if(b)b.textContent=`Axis: ${bedRot()}°`;
+}
+
+/* Solve 8x8 linear system A*x = b for projective homography H: (u,v) -> (x,y). */
+function solveHomography(quad){
+  const src=BED_ROT_SRC[bedRot()];
+  const A=[],b=[];
+  for(let i=0;i<4;i++){
+    const u=src[i][0],v=src[i][1],x=quad[i][0],y=quad[i][1];
+    A.push([u,v,1,0,0,0,-u*x,-v*x]);b.push(x);
+    A.push([0,0,0,u,v,1,-u*y,-v*y]);b.push(y);
+  }
+  const n=8;
+  for(let col=0;col<n;col++){
+    let piv=col;
+    for(let r=col+1;r<n;r++)if(Math.abs(A[r][col])>Math.abs(A[piv][col]))piv=r;
+    if(Math.abs(A[piv][col])<1e-10)return null;
+    if(piv!==col){let t=A[col];A[col]=A[piv];A[piv]=t;t=b[col];b[col]=b[piv];b[piv]=t}
+    const d=A[col][col];
+    for(let c=col;c<n;c++)A[col][c]/=d;
+    b[col]/=d;
+    for(let r=0;r<n;r++){
+      if(r===col)continue;
+      const f=A[r][col];
+      for(let c=col;c<n;c++)A[r][c]-=f*A[col][c];
+      b[r]-=f*b[col];
+    }
+  }
+  return b; // [h0..h7], h8=1
+}
+
+/* Project Low-Z FL (index 3) from visible BL, BR, FR using High-Z foreshortening basis.
+   Keeps FL accurate even when cropped below the camera viewport, with safe bounds. */
+function projectAutoFL(high,bl,br,fr){
+  const hBL=high[0],hBR=high[1],hFR=high[2],hFL=high[3];
+  const u0=hBL[0]-hBR[0],u1=hBL[1]-hBR[1];
+  const v0=hFR[0]-hBR[0],v1=hFR[1]-hBR[1];
+  const w0=hFL[0]-hBR[0],w1=hFL[1]-hBR[1];
+  const det=u0*v1-u1*v0;
+  const lu0=bl[0]-br[0],lu1=bl[1]-br[1];
+  const lv0=fr[0]-br[0],lv1=fr[1]-br[1];
+  let fx,fy;
+  if(Math.abs(det)>1e-5){
+    const a=clamp((w0*v1-w1*v0)/det,0.2,2.5);
+    const b=clamp((u0*w1-u1*w0)/det,0.2,2.5);
+    fx=br[0]+a*lu0+b*lv0;
+    fy=br[1]+a*lu1+b*lv1;
+  }else{
+    fx=bl[0]+lv0;
+    fy=bl[1]+lv1;
+  }
+  return[clamp(fx,-0.8,1.8),clamp(fy,-0.8,2.2)];
+}
+
+function seedLowPlane(){
+  const hi=BED_CALIB.high;
+  const bl=[hi[0][0],clamp(hi[0][1]+0.16,0.02,0.98)];
+  const br=[hi[1][0],clamp(hi[1][1]+0.16,0.02,0.98)];
+  const fr=[hi[2][0],clamp(hi[2][1]+0.16,0.02,0.98)];
+  return[bl,br,fr,projectAutoFL(hi,bl,br,fr)];
+}
+
+function updateCalibHint(){
+  const h=$("c_hint");
+  if(!h)return;
+  if(alignPlane==="low"){
+    h.textContent="Match the 3 visible corners (BL, BR, FR) — FL projects off-screen automatically.";
+  }else{
+    h.textContent="Drag all 4 corners onto the gold plate edges.";
+  }
+}
+
+/* Compute active 4 bed corners interpolated by live z_mm (or active calibration plane). */
+function getActiveQuad(){
+  if(alignMode){
+    if(alignPlane==="low"){
+      if(BED_CALIB.low)return cloneCorners(BED_CALIB.low);
+      return seedLowPlane();
+    }
+    return cloneCorners(BED_CALIB.high);
+  }
+  const z=liveZ!=null&&Number.isFinite(liveZ)?liveZ:0;
+  if(BED_CALIB.low){
+    const span=BED_CALIB.z_low-BED_CALIB.z_top;
+    const t=Math.abs(span)>0.5?clamp((z-BED_CALIB.z_top)/span,0,1.5):0;
+    return BED_CALIB.high.map((hi,i)=>{
+      const lo=BED_CALIB.low[i];
+      return[hi[0]+(lo[0]-hi[0])*t,hi[1]+(lo[1]-hi[1])*t];
+    });
+  }
+  // Single-plane fallback: gentle downward parallax per mm of Z drop
+  const dy=clamp(z,0,260)*0.0018;
+  return BED_CALIB.high.map(pt=>[pt[0],clamp(pt[1]+dy,0.0,1.8)]);
+}
+
+function projectUvH(H,u,v,hMm){
+  const w=H[6]*u+H[7]*v+1;
+  const x=(H[0]*u+H[1]*v+H[2])/w;
+  let y=(H[3]*u+H[4]*v+H[5])/w;
+  if(hMm)y-=hMm*0.00145;
+  return[x*1000,y*1000];
+}
+
+function svgEl(tag,attrs){
+  const e=document.createElementNS(SVG_NS,tag);
+  for(const k in attrs)e.setAttribute(k,String(attrs[k]));
+  return e;
+}
+
+let OV_DATA=null,ovDataT=0,lastOvFile="",ovDataBusy=false;
+function lerpRgb(a,b,t){
+  const r=Math.round(a[0]+(b[0]-a[0])*t);
+  const g=Math.round(a[1]+(b[1]-a[1])*t);
+  const bl=Math.round(a[2]+(b[2]-a[2])*t);
+  return `rgb(${r},${g},${bl})`;
+}
+/* Fluidd-style blue -> pale cream -> red bed mesh heatmap color */
+function meshColor(v,minV,maxV){
+  const span=Math.max(0.01,maxV-minV);
+  const t=clamp((v-minV)/span,0,1);
+  if(t<0.5)return lerpRgb([59,130,246],[254,252,232],t/0.5);
+  return lerpRgb([254,252,232],[239,68,68],(t-0.5)/0.5);
+}
+async function refreshPrintOverlays(force){
+  if(document.hidden||tab!=="camera"||ovDataBusy)return;
+  if(!force&&!OV.bed_mesh_ghost&&!OV.model_ghost)return;
+  ovDataBusy=true;
+  try{
+    const j=await api("/api/print_overlays");
+    if(j&&j.ok){
+      OV_DATA=j;
+      if(j.filename){lastOvFile=j.filename;if(OV.model_ghost)loadGcodeSilhouette(j.filename)}
+      if(OV.bed_mesh_ghost||OV.safe_zones||OV.model_ghost||alignMode)renderBedOverlays();
+    }
+  }catch(e){}
+  ovDataBusy=false;
+}
+
+let GC_FILE="",GC_SEGS=null,GC_LOADING=false,bedDirtyRaf=0;
+let ws=null,wsActive=false,wsBackoff=1500,wsTimer=0,wsLastAt=0;
+
+function scheduleBedRender(){
+  if(bedDirtyRaf)return;
+  bedDirtyRaf=requestAnimationFrame(()=>{
+    bedDirtyRaf=0;
+    if(OV.bed_mesh_ghost||OV.safe_zones||OV.model_ghost||alignMode)renderBedOverlays();
+  });
+}
+
+function parseGcodeExtrusions(text){
+  const lines=text.split(/\r?\n/);
+  let absXYZ=true,absE=true;
+  let x=0,y=0,z=0,e=0;
+  const raw=[];
+  for(let i=0;i<lines.length;i++){
+    let ln=lines[i];
+    const sc=ln.indexOf(";");
+    if(sc>=0)ln=ln.slice(0,sc);
+    ln=ln.trim();
+    if(!ln)continue;
+    const c0=ln[0];
+    if(c0==="G"){
+      const m=ln.match(/^G0?([0129][01]?)/);
+      if(!m)continue;
+      const code=m[1];
+      if(code==="90"){absXYZ=true;continue}
+      if(code==="91"){absXYZ=false;continue}
+      if(code==="92"){
+        const em=ln.match(/E(-?[\d.]+)/i);if(em)e=parseFloat(em[1]);
+        continue;
+      }
+      if(code==="0"||code==="1"){
+        let nx=x,ny=y,nz=z,ne=e,hasE=false;
+        const xm=ln.match(/X(-?[\d.]+)/i);if(xm){const v=parseFloat(xm[1]);nx=absXYZ?v:x+v}
+        const ym=ln.match(/Y(-?[\d.]+)/i);if(ym){const v=parseFloat(ym[1]);ny=absXYZ?v:y+v}
+        const zm=ln.match(/Z(-?[\d.]+)/i);if(zm){const v=parseFloat(zm[1]);nz=absXYZ?v:z+v}
+        const em=ln.match(/E(-?[\d.]+)/i);if(em){const v=parseFloat(em[1]);ne=absE?v:e+v;hasE=true}
+        const de=hasE?(ne-e):0;
+        const d2=(nx-x)*(nx-x)+(ny-y)*(ny-y);
+        if(code==="1"&&de>0&&d2>0.25&&nx>=0&&nx<=256&&ny>=0&&ny<=256&&nz>=0&&nz<=300){
+          raw.push([x,y,z,nx,ny,nz]);
+        }
+        x=nx;y=ny;z=nz;e=ne;
+      }
+    }else if(c0==="M"){
+      if(ln.startsWith("M82"))absE=true;
+      else if(ln.startsWith("M83"))absE=false;
+    }
+  }
+  const MAX_SEGS=3200;
+  if(raw.length<=MAX_SEGS)return raw;
+  const stride=Math.ceil(raw.length/MAX_SEGS);
+  const out=[];
+  for(let i=0;i<raw.length;i+=stride)out.push(raw[i]);
+  return out;
+}
+
+async function loadGcodeSilhouette(filename){
+  if(!filename){GC_FILE="";GC_SEGS=null;return}
+  if(filename===GC_FILE||GC_LOADING)return;
+  GC_LOADING=true;
+  GC_FILE=filename;
+  GC_SEGS=null;
+  try{
+    const enc=filename.split("/").map(encodeURIComponent).join("/");
+    const url=`http://${location.hostname}:7125/server/files/gcodes/${enc}`;
+    const res=await fetch(url,{cache:"force-cache"});
+    if(!res.ok)throw new Error("http "+res.status);
+    const cl=Number(res.headers.get("content-length")||0);
+    if(cl>25*1024*1024){GC_SEGS=null;GC_LOADING=false;return}
+    const txt=await res.text();
+    if(txt.length>25*1024*1024){GC_SEGS=null;GC_LOADING=false;return}
+    const segs=parseGcodeExtrusions(txt);
+    if(GC_FILE===filename){
+      GC_SEGS=segs.length>0?segs:null;
+      if(OV.model_ghost)scheduleBedRender();
+    }
+  }catch(e){
+    if(GC_FILE===filename)GC_SEGS=null;
+  }
+  GC_LOADING=false;
+}
+
+function wsApplyStatus(st){
+  if(!st||typeof st!=="object")return;
+  if(st.toolhead&&Array.isArray(st.toolhead.position)){
+    const p=st.toolhead.position;
+    if(typeof p[0]==="number"&&Number.isFinite(p[0]))liveX=p[0];
+    if(typeof p[1]==="number"&&Number.isFinite(p[1]))liveY=p[1];
+    if(typeof p[2]==="number"&&Number.isFinite(p[2])){
+      const changed=liveZ===null||Math.abs(p[2]-liveZ)>0.05;
+      liveZ=p[2];
+      if(changed&&(OV.bed_mesh_ghost||OV.safe_zones||OV.model_ghost||alignMode))scheduleBedRender();
+    }
+  }
+  if(st.print_stats&&typeof st.print_stats.filename==="string"){
+    const fn=st.print_stats.filename;
+    if(fn&&fn!==lastOvFile){
+      if(OV.bed_mesh_ghost||OV.model_ghost)refreshPrintOverlays(true);
+      if(OV.model_ghost)loadGcodeSilhouette(fn);
+    }
+  }
+}
+
+function wsStop(){
+  clearTimeout(wsTimer);wsTimer=0;
+  if(ws){try{ws.onclose=null;ws.onerror=null;ws.onmessage=null;ws.close()}catch(e){}ws=null}
+  wsActive=false;
+}
+
+function wsConnect(){
+  if(document.hidden||tab!=="camera"||ws)return;
+  if(typeof WebSocket==="undefined")return;
+  try{
+    const proto=location.protocol==="https:"?"wss:":"ws:";
+    const sock=new WebSocket(`${proto}//${location.hostname}:7125/websocket`);
+    ws=sock;
+    sock.onopen=()=>{
+      wsActive=true;wsBackoff=1500;wsLastAt=performance.now();
+      sock.send(JSON.stringify({
+        jsonrpc:"2.0",
+        method:"printer.objects.subscribe",
+        params:{objects:{toolhead:["position"],print_stats:["state","filename","info"],display_status:["progress"]}},
+        id:1
+      }));
+    };
+    sock.onmessage=ev=>{
+      wsLastAt=performance.now();
+      try{
+        const msg=JSON.parse(ev.data);
+        if(msg.result&&msg.result.status)wsApplyStatus(msg.result.status);
+        else if(msg.method==="notify_status_update"&&Array.isArray(msg.params)&&msg.params[0])wsApplyStatus(msg.params[0]);
+      }catch(e){}
+    };
+    const onFail=()=>{
+      if(ws!==sock)return;
+      ws=null;wsActive=false;
+      clearTimeout(wsTimer);
+      if(!document.hidden&&tab==="camera"){
+        wsTimer=setTimeout(wsConnect,wsBackoff);
+        wsBackoff=Math.min(20000,Math.round(wsBackoff*1.8));
+      }
+    };
+    sock.onclose=onFail;
+    sock.onerror=onFail;
+  }catch(e){
+    ws=null;wsActive=false;
+  }
+}
+
+function renderBedOverlays(){
+  const bsvg=$("bed_svg"),gm=$("g_mesh"),gopt=$("g_opt"),gmod=$("g_model"),gc=$("g_calib");
+  const showMesh=!!OV.bed_mesh_ghost||alignMode;
+  const showOpt=!!OV.safe_zones;
+  const showModel=!!OV.model_ghost;
+  const anyBed=showMesh||showOpt||showModel||alignMode;
+  setSvgShow(bsvg,anyBed);
+  bsvg.classList.toggle("aligning",alignMode);
+  setSvgShow(gm,showMesh);
+  setSvgShow(gopt,showOpt);
+  setSvgShow(gmod,showModel);
+  setSvgShow(gc,alignMode);
+
+  const zTxt=liveZ!=null?`Z: ${liveZ.toFixed(1)} mm`:"Z: --";
+  const zr=$("c_z_read");if(zr)zr.textContent=zTxt;
+  const cs=$("calib_st");
+  if(cs)cs.textContent=BED_CALIB.low?`2-plane saved (${BED_CALIB.z_top}→${BED_CALIB.z_low} mm)`:`1-plane preset (${BED_CALIB.z_top} mm + parallax)`;
+  if(!anyBed)return;
+
+  const quad=getActiveQuad();
+  const H=solveHomography(quad);
+  if(!H)return;
+
+  // Bed-Mesh / Footprint Ghost: real Fluidd-style heatmap or 4x4 reference grid fallback
+  if(showMesh){
+    gm.textContent="";
+    const bm=OV_DATA&&OV_DATA.bed_mesh;
+    const mat=bm&&Array.isArray(bm.probed_matrix)&&bm.probed_matrix.length>1?bm.probed_matrix:null;
+    const hasBounds=bm&&Array.isArray(bm.mesh_min)&&bm.mesh_min.length>=2&&Array.isArray(bm.mesh_max)&&bm.mesh_max.length>=2;
+    if(mat&&hasBounds&&!alignMode){
+      const rows=mat.length,cols=Array.isArray(mat[0])?mat[0].length:0;
+      let minV=Infinity,maxV=-Infinity;
+      for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+        const v=Number(mat[r][c]);
+        if(Number.isFinite(v)){if(v<minV)minV=v;if(v>maxV)maxV=v}
+      }
+      if(cols>1&&Number.isFinite(minV)&&Number.isFinite(maxV)){
+        const x0=Number(bm.mesh_min[0]),y0=Number(bm.mesh_min[1]);
+        const x1=Number(bm.mesh_max[0]),y1=Number(bm.mesh_max[1]);
+        const dx=(x1-x0)/(cols-1),dy=(y1-y0)/(rows-1);
+        for(let r=0;r<rows-1;r++){
+          for(let c=0;c<cols-1;c++){
+            const v00=Number(mat[r][c]),v10=Number(mat[r][c+1]);
+            const v11=Number(mat[r+1][c+1]),v01=Number(mat[r+1][c]);
+            const avg=(v00+v10+v11+v01)/4;
+            const u0=(x0+c*dx)/256,u1=(x0+(c+1)*dx)/256;
+            const vv0=(y0+r*dy)/256,vv1=(y0+(r+1)*dy)/256;
+            const q=[projectUvH(H,u0,vv0,0),projectUvH(H,u1,vv0,0),projectUvH(H,u1,vv1,0),projectUvH(H,u0,vv1,0)];
+            gm.append(svgEl("polygon",{
+              points:q.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+              fill:meshColor(avg,minV,maxV),"fill-opacity":".52",
+              stroke:"#ffffff","stroke-opacity":".28","stroke-width":"1.1"
+            }));
+          }
+        }
+        const outer=[projectUvH(H,0,0,0),projectUvH(H,1,0,0),projectUvH(H,1,1,0),projectUvH(H,0,1,0)];
+        gm.append(svgEl("polygon",{
+          points:outer.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+          fill:"none",stroke:"#38bdf8","stroke-opacity":".55","stroke-width":"2.0"
+        }));
+        const lblPos=projectUvH(H,x0/256,y1/256,0);
+        const rng=(maxV-minV).toFixed(2);
+        const lbl=svgEl("text",{x:(lblPos[0]+10).toFixed(1),y:(lblPos[1]-10).toFixed(1),fill:"#fefce8","font-size":"22","font-weight":"700","font-family":"ui-monospace,monospace","stroke":"#000000","stroke-width":"3","paint-order":"stroke"});
+        lbl.textContent=`Range ${rng} mm`;
+        gm.append(lbl);
+      }
+    }else{
+      const c=[projectUvH(H,0,0,0),projectUvH(H,1,0,0),projectUvH(H,1,1,0),projectUvH(H,0,1,0)];
+      gm.append(svgEl("polygon",{
+        points:c.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+        fill:"#38bdf81c",stroke:"#38bdf8","stroke-opacity":".9","stroke-width":"3.2"
+      }));
+      const steps=[0.2,0.4,0.6,0.8];
+      for(const t of steps){
+        const a=projectUvH(H,t,0,0),b=projectUvH(H,t,1,0);
+        gm.append(svgEl("line",{x1:a[0].toFixed(1),y1:a[1].toFixed(1),x2:b[0].toFixed(1),y2:b[1].toFixed(1),stroke:"#38bdf8","stroke-opacity":".58","stroke-width":"1.8"}));
+        const d=projectUvH(H,0,t,0),e=projectUvH(H,1,t,0);
+        gm.append(svgEl("line",{x1:d[0].toFixed(1),y1:d[1].toFixed(1),x2:e[0].toFixed(1),y2:e[1].toFixed(1),stroke:"#38bdf8","stroke-opacity":".58","stroke-width":"1.8"}));
+      }
+    }
+  }
+
+  // Optimal cam-view zone (front-left C5 Pro zone: x~[65..185], y~[40..170] mm)
+  if(showOpt){
+    gopt.textContent="";
+    const u0=0.254,u1=0.723,v0=0.156,v1=0.664;
+    const oc=[projectUvH(H,u0,v0,0),projectUvH(H,u1,v0,0),projectUvH(H,u1,v1,0),projectUvH(H,u0,v1,0)];
+    gopt.append(svgEl("polygon",{
+      points:oc.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+      fill:"#2ecc7122",stroke:"#2ecc71","stroke-opacity":".95","stroke-width":"2.6"
+    }));
+    const lp=oc[0];
+    const lbl=svgEl("text",{x:(lp[0]+10).toFixed(1),y:(lp[1]-10).toFixed(1),fill:"#2ecc71","font-size":"24","font-weight":"700","font-family":"ui-monospace,monospace","stroke":"#000000","stroke-width":"3","paint-order":"stroke"});
+    lbl.textContent="OPT";
+    gopt.append(lbl);
+  }
+
+  // Finished-Model Ghost: real exclude_object polygon + object_height, or centered prism fallback
+  if(showModel){
+    gmod.textContent="";
+    if(GC_SEGS&&GC_SEGS.length>0){
+      const curZ=liveZ!=null&&Number.isFinite(liveZ)?liveZ:0;
+      let dDone="",dTodo="";
+      for(let i=0;i<GC_SEGS.length;i++){
+        const s=GC_SEGS[i];
+        const p0=projectUvH(H,s[0]/256,s[1]/256,s[2]);
+        const p1=projectUvH(H,s[3]/256,s[4]/256,s[5]);
+        const cmd=`M${p0[0].toFixed(1)},${p0[1].toFixed(1)}L${p1[0].toFixed(1)},${p1[1].toFixed(1)}`;
+        if((s[2]+s[5])*0.5<=curZ+0.05)dDone+=cmd;
+        else dTodo+=cmd;
+      }
+      if(dDone)gmod.append(svgEl("path",{d:dDone,fill:"none",stroke:"#a78bfa","stroke-opacity":".22","stroke-width":"1.2","stroke-linecap":"round"}));
+      if(dTodo)gmod.append(svgEl("path",{d:dTodo,fill:"none",stroke:"#c4b5fd","stroke-opacity":".84","stroke-width":"1.7","stroke-linecap":"round"}));
+    }else if(OV_DATA&&Array.isArray(OV_DATA.objects)&&OV_DATA.objects.filter(o=>o&&Array.isArray(o.polygon)&&o.polygon.length>=3).length>0){
+      const objs=OV_DATA.objects.filter(o=>o&&Array.isArray(o.polygon)&&o.polygon.length>=3);
+      const objH=(OV_DATA&&typeof OV_DATA.object_height==="number"&&OV_DATA.object_height>0.5)?OV_DATA.object_height:40;
+      for(const obj of objs){
+        const poly=obj.polygon;
+        const base=poly.map(p=>projectUvH(H,Number(p[0])/256,Number(p[1])/256,0));
+        const top=poly.map(p=>projectUvH(H,Number(p[0])/256,Number(p[1])/256,objH));
+        // Translucent purple vertical walls
+        for(let i=0;i<poly.length;i++){
+          const j=(i+1)%poly.length;
+          const wall=[base[i],base[j],top[j],top[i]];
+          gmod.append(svgEl("polygon",{
+            points:wall.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+            fill:"#a78bfa","fill-opacity":".14",stroke:"none"
+          }));
+        }
+        // Crisp dashed base
+        gmod.append(svgEl("polygon",{
+          points:base.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+          fill:"#a78bfa1a",stroke:"#a78bfa","stroke-opacity":".9","stroke-width":"2.4","stroke-dasharray":"10 7"
+        }));
+        // Vertical corner edges (keep sparse on high-vertex polygons)
+        const stride=Math.max(1,Math.floor(poly.length/8));
+        for(let i=0;i<poly.length;i+=stride){
+          gmod.append(svgEl("line",{
+            x1:base[i][0].toFixed(1),y1:base[i][1].toFixed(1),
+            x2:top[i][0].toFixed(1),y2:top[i][1].toFixed(1),
+            stroke:"#a78bfa","stroke-opacity":".62","stroke-width":"1.6","stroke-dasharray":"6 5"
+          }));
+        }
+        // Solid top outline
+        gmod.append(svgEl("polygon",{
+          points:top.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+          fill:"#a78bfa16",stroke:"#c4b5fd","stroke-opacity":".96","stroke-width":"2.6"
+        }));
+      }
+    }else{
+      const u0=0.34,u1=0.66,v0=0.34,v1=0.66,h=40;
+      const b=[projectUvH(H,u0,v0,0),projectUvH(H,u1,v0,0),projectUvH(H,u1,v1,0),projectUvH(H,u0,v1,0)];
+      const tp=[projectUvH(H,u0,v0,h),projectUvH(H,u1,v0,h),projectUvH(H,u1,v1,h),projectUvH(H,u0,v1,h)];
+      gmod.append(svgEl("polygon",{
+        points:b.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+        fill:"#a78bfa22",stroke:"#a78bfa","stroke-opacity":".9","stroke-width":"2.6","stroke-dasharray":"12 8"
+      }));
+      for(let i=0;i<4;i++){
+        gmod.append(svgEl("line",{x1:b[i][0].toFixed(1),y1:b[i][1].toFixed(1),x2:tp[i][0].toFixed(1),y2:tp[i][1].toFixed(1),stroke:"#a78bfa","stroke-opacity":".72","stroke-width":"2.0","stroke-dasharray":"8 6"}));
+      }
+      gmod.append(svgEl("polygon",{
+        points:tp.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+        fill:"#a78bfa18",stroke:"#c4b5fd","stroke-opacity":".95","stroke-width":"2.6"
+      }));
+    }
+  }
+
+  // Interactive corner handles during Align Bed mode (4 on High Z, 3 + auto FL on Low Z)
+  if(alignMode){
+    gc.textContent="";
+    updateCalibHint();
+    for(let i=0;i<4;i++){
+      const x=quad[i][0]*1000,y=quad[i][1]*1000;
+      const isAutoFL=(alignPlane==="low"&&i===3);
+      const offScreen=(quad[i][0]<0.02||quad[i][0]>0.98||quad[i][1]<0.02||quad[i][1]>0.98);
+      if(isAutoFL&&offScreen){
+        const bx=clamp(x,125,875),by=clamp(y,38,960);
+        const arrow=quad[i][1]>0.98?"↓":(quad[i][1]<0.02?"↑":(quad[i][0]<0.02?"←":"→"));
+        const bg=svgEl("g",{opacity:".92"});
+        bg.append(svgEl("rect",{x:(bx-118).toFixed(1),y:(by-22).toFixed(1),width:"236",height:"34",rx:"8",fill:"#000000c8",stroke:"#ff7a1a","stroke-width":"2","stroke-dasharray":"6 4"}));
+        const bt=svgEl("text",{x:bx.toFixed(1),y:(by+2).toFixed(1),fill:"#ffbd82","font-size":"19","font-weight":"700","text-anchor":"middle","font-family":"ui-monospace,monospace"});
+        bt.textContent=`${arrow} FL auto (off-screen)`;
+        bg.append(bt);
+        gc.append(bg);
+        continue;
+      }
+      const g=svgEl("g",{class:isAutoFL?"":"c-handle","data-idx":i});
+      if(isAutoFL){
+        g.append(svgEl("circle",{cx:x.toFixed(1),cy:y.toFixed(1),r:"22",fill:"#ff7a1a22",stroke:"#ffbd82","stroke-width":"3","stroke-dasharray":"7 5"}));
+        const tx=svgEl("text",{x:(x+28).toFixed(1),y:(y+7).toFixed(1),fill:"#ffbd82","font-size":"22","font-weight":"700","font-family":"ui-monospace,monospace"});
+        tx.textContent="FL (auto)";
+        g.append(tx);
+      }else{
+        g.append(svgEl("circle",{cx:x.toFixed(1),cy:y.toFixed(1),r:"26",fill:"#ff7a1a55",stroke:"#fff","stroke-width":"4"}));
+        const tx=svgEl("text",{x:(x+32).toFixed(1),y:(y+8).toFixed(1),fill:"#fff","font-size":"28","font-weight":"700","font-family":"ui-monospace,monospace"});
+        tx.textContent=CORNER_LABELS[i];
+        g.append(tx);
+        g.addEventListener("pointerdown",ev=>{
+          ev.stopPropagation();ev.preventDefault();
+          dragCorner=i;
+          try{bsvg.setPointerCapture(ev.pointerId)}catch(e){}
+        });
+      }
+      gc.append(g);
+    }
+  }
+}
+
+$("bed_svg").addEventListener("pointermove",ev=>{
+  if(!alignMode||dragCorner<0)return;
+  ev.stopPropagation();
+  const r=$("bed_svg").getBoundingClientRect();
+  if(!r.width||!r.height)return;
+  const nx=clamp((ev.clientX-r.left)/r.width,0,1);
+  const ny=clamp((ev.clientY-r.top)/r.height,0,1);
+  if(alignPlane==="low"){
+    if(!BED_CALIB.low)BED_CALIB.low=seedLowPlane();
+    if(dragCorner<3){
+      BED_CALIB.low[dragCorner]=[nx,ny];
+      BED_CALIB.low[3]=projectAutoFL(BED_CALIB.high,BED_CALIB.low[0],BED_CALIB.low[1],BED_CALIB.low[2]);
+    }
+  }else{
+    BED_CALIB.high[dragCorner]=[nx,ny];
+  }
+  renderBedOverlays();
+  if((OV.bed_mesh_ghost||OV.model_ghost)&&!OV_DATA)refreshPrintOverlays(true);
+  if(OV.model_ghost&&lastOvFile&&GC_FILE!==lastOvFile)loadGcodeSilhouette(lastOvFile);
+});
+function endCornerDrag(ev){
+  if(dragCorner>=0){
+    dragCorner=-1;
+    saveBedCalib();
+    if(ev)ev.stopPropagation();
+  }
+}
+$("bed_svg").addEventListener("pointerup",endCornerDrag);
+$("bed_svg").addEventListener("pointercancel",endCornerDrag);
+
+$("cb_align").onchange=e=>{
+  alignMode=e.target.checked;
+  $("calib_bar").hidden=!alignMode;
+  renderBedOverlays();
+  if(alignMode)refreshTelemetry();
+};
+updateRotBtn();
+if($("c_rot"))$("c_rot").onclick=()=>{
+  const steps=[270,0,90,180];
+  const cur=bedRot();
+  BED_CALIB.rot=steps[(steps.indexOf(cur)+1)%steps.length];
+  saveBedCalib();
+  updateRotBtn();
+  renderBedOverlays();
+};
+$("c_plane_hi").onclick=()=>{alignPlane="high";$("c_plane_hi").classList.add("on");$("c_plane_lo").classList.remove("on");renderBedOverlays()};
+$("c_plane_lo").onclick=()=>{alignPlane="low";$("c_plane_lo").classList.add("on");$("c_plane_hi").classList.remove("on");renderBedOverlays()};
+$("c_save_plane").onclick=()=>{
+  if(alignPlane==="low"){
+    if(!BED_CALIB.low)BED_CALIB.low=seedLowPlane();
+    if(liveZ!=null&&liveZ>BED_CALIB.z_top+1)BED_CALIB.z_low=Math.round(liveZ);
+    toast(`Saved Low Z plane (${BED_CALIB.z_low} mm)`);
+  }else{
+    if(liveZ!=null&&liveZ>=0&&liveZ<BED_CALIB.z_low-1)BED_CALIB.z_top=Math.round(liveZ);
+    toast(`Saved High Z plane (${BED_CALIB.z_top} mm)`);
+  }
+  saveBedCalib();
+  renderBedOverlays();
+};
+$("c_reset").onclick=()=>{
+  BED_CALIB={z_top:0,z_low:100,high:cloneCorners(DEFAULT_CALIB.high),low:null};
+  saveBedCalib();
+  renderBedOverlays();
+  toast("Reset bed corners to C5 Pro left-wall defaults");
+};
+
 // Overlays persistence & rendering
+function setSvgShow(el,show){
+  if(!el)return;
+  el.style.display=show?"":"none";
+  el.setAttribute("visibility",show?"visible":"hidden");
+}
+let pipRaf=0,pipCx=0.5,pipCy=0.30+0.5/2.8;
+function stopPipLoop(){if(pipRaf){cancelAnimationFrame(pipRaf);pipRaf=0}}
+function pipStep(){
+  pipRaf=0;
+  if(document.hidden||tab!=="camera"||!OV.nozzle_pip)return;
+  const img=$("cam");
+  if(img.complete&&img.naturalWidth>0&&img.naturalHeight>0){
+    try{
+      const nw=img.naturalWidth,nh=img.naturalHeight;
+      const z=2.8,sw=nw/z,sh=nh/z,halfW=0.5/z,halfH=0.5/z;
+      let tx=0.5,ty=0.30+halfH;
+      if(liveX!==null&&liveY!==null){
+        const H=solveHomography(getActiveQuad());
+        if(H){
+          const p=projectUvH(H,liveX/256.0,liveY/256.0,0);
+          if(Number.isFinite(p[0])&&Number.isFinite(p[1])){
+            tx=p[0]/1000;
+            ty=p[1]/1000;
+          }
+        }
+      }
+      const alpha=0.12;
+      pipCx+=(tx-pipCx)*alpha;
+      pipCy+=(ty-pipCy)*alpha;
+      const cx=clamp(pipCx,halfW,1-halfW);
+      const cy=clamp(pipCy,halfH,1-halfH);
+      const sx=(cx-halfW)*nw,sy=(cy-halfH)*nh;
+      const pc=$("pip_c"),pg2=pc.getContext("2d");
+      pg2.drawImage(img,sx,sy,sw,sh,0,0,pc.width,pc.height);
+      if(liveX!==null&&liveY!==null){
+        const rx=clamp(((tx-(cx-halfW))/(2*halfW))*pc.width,8,pc.width-8);
+        const ry=clamp(((ty-(cy-halfH))/(2*halfH))*pc.height,8,pc.height-8);
+        pg2.save();
+        pg2.strokeStyle="#ff7a1a";
+        pg2.lineWidth=1.5;
+        pg2.beginPath();
+        pg2.moveTo(rx-9,ry);pg2.lineTo(rx-3,ry);
+        pg2.moveTo(rx+3,ry);pg2.lineTo(rx+9,ry);
+        pg2.moveTo(rx,ry-9);pg2.lineTo(rx,ry-3);
+        pg2.moveTo(rx,ry+3);pg2.lineTo(rx,ry+9);
+        pg2.stroke();
+        if(wsActive){
+          const txt=`X${liveX.toFixed(0)} Y${liveY.toFixed(0)} Z${(liveZ!=null?liveZ:0).toFixed(1)}`;
+          pg2.font="600 9px ui-monospace,SFMono-Regular,Menlo,monospace";
+          const tw=pg2.measureText(txt).width+8;
+          pg2.fillStyle="rgba(0,0,0,0.68)";
+          pg2.fillRect(4,pc.height-16,tw,13);
+          pg2.fillStyle="#f0f4f8";
+          pg2.fillText(txt,8,pc.height-6.5);
+        }
+        pg2.restore();
+      }
+    }catch(e){}
+  }
+  pipRaf=requestAnimationFrame(pipStep);
+}
+function startPipLoop(){
+  if(!pipRaf&&!document.hidden&&tab==="camera"&&OV.nozzle_pip)pipRaf=requestAnimationFrame(pipStep);
+}
 function applyOverlaysUI(){
   document.querySelectorAll("[data-ov]").forEach(cb=>{cb.checked=!!OV[cb.dataset.ov]});
-  $("ov_guides").hidden=!(OV.safe_zones||OV.bed_mesh_ghost||OV.model_ghost);
-  $("g_mesh").hidden=!OV.bed_mesh_ghost;
-  $("g_model").hidden=!OV.model_ghost;
+  setSvgShow($("ov_guides"),!!OV.safe_zones);
+  setSvgShow($("g_safe"),!!OV.safe_zones);
+  renderBedOverlays();
   $("ov_mark").hidden=!OV.watermark;
   $("ov_hud").hidden=!OV.telemetry_hud;
   $("pip").hidden=!OV.nozzle_pip;
+  if(OV.nozzle_pip)startPipLoop();else stopPipLoop();
   if(!OV.clipping_heatmap){const c=$("ov_canvas"),g=c.getContext("2d");g.clearRect(0,0,c.width,c.height)}
+  renderGcPill();
 }
 document.querySelectorAll("[data-ov]").forEach(cb=>{
   cb.onchange=async()=>{
-    OV[cb.dataset.ov]=cb.checked;
+    const key=cb.dataset.ov,val=cb.checked;
+    OV[key]=val;
     try{localStorage.setItem(OV_KEY,JSON.stringify(OV))}catch(e){}
+    if(key==="gc200_accel"&&S&&S.gc200)S.gc200.enabled=val;
     applyOverlaysUI();
     try{
-      if(cb.dataset.ov==="gc200_accel"){
-        const g=await api("/api/gc200",{enabled:cb.checked});
+      if(key==="gc200_accel"){
+        const g=await api("/api/gc200",{enabled:val});
         if(S)S.gc200=g;
-        render();
+        renderGcPill();
       }else{
         await api("/api/config",{overlays:OV});
       }
-    }catch(e){toast(e.message,1)}
+    }catch(e){
+      if(key==="gc200_accel"){
+        OV[key]=!val;
+        if(S&&S.gc200)S.gc200.enabled=!val;
+        applyOverlaysUI();
+      }
+      toast(e.message,1);
+    }
   };
 });
 $("b_gc_bench").onclick=async()=>{
@@ -454,31 +1159,24 @@ $("b_gc_bench").onclick=async()=>{
   }catch(e){$("gc_bench_out").textContent=e.message}
 };
 
-// Clipping heatmap & Nozzle-Cam PiP (sampled off /frame, lightweight)
+// Clipping heatmap (same-origin /frame fetch; getImageData requires non-tainted source)
 async function tickOverlays(){
-  if(document.hidden||tab!=="camera"||!(OV.clipping_heatmap||OV.nozzle_pip))return;
+  if(document.hidden||tab!=="camera"||!OV.clipping_heatmap)return;
   try{
     const r=await fetch("/frame",{cache:"no-store"});
     if(!r.ok)return;
     const im=await createImageBitmap(await r.blob());
-    if(OV.nozzle_pip){
-      const pc=$("pip_c"),pg2=pc.getContext("2d");
-      const sw=im.width/2.8,sh=im.height/2.8,sx=(im.width-sw)/2,sy=im.height*0.30;
-      pg2.drawImage(im,sx,sy,sw,sh,0,0,pc.width,pc.height);
+    const cv=$("ov_canvas"),ctx=cv.getContext("2d",{willReadFrequently:true});
+    const W=160,H=90;if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
+    ctx.drawImage(im,0,0,W,H);
+    const id=ctx.getImageData(0,0,W,H),d=id.data;
+    for(let i=0;i<d.length;i+=4){
+      const l=0.2126*d[i]+0.7152*d[i+1]+0.0722*d[i+2];
+      if(l>=250){d[i]=255;d[i+1]=50;d[i+2]=50;d[i+3]=180}
+      else if(l<=8){d[i]=40;d[i+1]=120;d[i+2]=255;d[i+3]=180}
+      else{d[i+3]=0}
     }
-    if(OV.clipping_heatmap){
-      const cv=$("ov_canvas"),ctx=cv.getContext("2d",{willReadFrequently:true});
-      const W=160,H=90;if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
-      ctx.drawImage(im,0,0,W,H);
-      const id=ctx.getImageData(0,0,W,H),d=id.data;
-      for(let i=0;i<d.length;i+=4){
-        const l=0.2126*d[i]+0.7152*d[i+1]+0.0722*d[i+2];
-        if(l>=250){d[i]=255;d[i+1]=50;d[i+2]=50;d[i+3]=180}
-        else if(l<=8){d[i]=40;d[i+1]=120;d[i+2]=255;d[i+3]=180}
-        else{d[i+3]=0}
-      }
-      ctx.putImageData(id,0,0);
-    }
+    ctx.putImageData(id,0,0);
     im.close();
   }catch(e){}
 }
@@ -490,11 +1188,14 @@ function fmtEta(sec){
   return h>0?`${h}h ${m%60}m`:`${m}m`;
 }
 async function refreshTelemetry(){
-  if(document.hidden||tab!=="camera"||(pg!==2&&!OV.telemetry_hud))return;
+  if(document.hidden||tab!=="camera"||(pg!==2&&!OV.telemetry_hud&&!OV.bed_mesh_ghost&&!OV.model_ghost&&!OV.nozzle_pip&&!alignMode))return;
   try{
     const j=await api("/api/telemetry");
     TEL=j;
     if(!j||!j.ok){$("t_state").textContent="offline";return}
+    liveX=(typeof j.x_mm==="number"&&Number.isFinite(j.x_mm))?j.x_mm:null;
+    liveY=(typeof j.y_mm==="number"&&Number.isFinite(j.y_mm))?j.y_mm:null;
+    if(typeof j.z_mm==="number"&&Number.isFinite(j.z_mm)){liveZ=j.z_mm;if(OV.bed_mesh_ghost||OV.model_ghost||alignMode)renderBedOverlays()}
     const nt=(j.temps&&j.temps.nozzle)||{},bt=(j.temps&&j.temps.bed)||{},ct=(j.temps&&j.temps.chamber)||{};
     $("t_noz").textContent=nt.temp!=null?nt.temp.toFixed(0)+"°C":"--";
     $("t_noz_s").textContent=nt.target!=null?"→ "+nt.target.toFixed(0)+"°C":"";
@@ -506,7 +1207,15 @@ async function refreshTelemetry(){
     const pct=Math.round((jb.progress||0)*100);
     $("t_state").textContent=jb.state||"standby";
     $("t_tool").textContent=String(j.active_tool||"extruder").replace("extruder","T").replace(/^T$/,"T0");
-    $("t_layer").textContent=jb.current_layer!=null?`L ${jb.current_layer}/${jb.total_layer||"?"}`:"L --";
+    if(jb.filename&&jb.filename!==lastOvFile&&(OV.bed_mesh_ghost||OV.model_ghost))refreshPrintOverlays(true);
+    let lCur=jb.current_layer,lTot=jb.total_layer;
+    if(lCur==null&&OV_DATA&&OV_DATA.layer_height>0&&liveZ!=null&&liveZ>0.05){
+      const flh=OV_DATA.first_layer_height||OV_DATA.layer_height;
+      if(lTot==null&&OV_DATA.layer_count>0)lTot=Math.round(OV_DATA.layer_count);
+      const derived=1+Math.round(Math.max(0,liveZ-flh)/OV_DATA.layer_height);
+      lCur=Math.max(1,lTot!=null&&lTot>0?Math.min(lTot,derived):derived);
+    }
+    $("t_layer").textContent=lCur!=null?`L ${lCur}/${lTot||"?"}`:"L --";
     $("t_eta").textContent="ETA "+fmtEta(jb.eta_s);
     $("t_bar").style.width=pct+"%";
     $("t_pct").textContent=pct+"%";
@@ -530,7 +1239,7 @@ async function refreshTelemetry(){
 
 // Zoom presets & gestures
 let cz=1,cx=0,cy=0,cpd=0,cmoved=false,clastTap=0;
-const cview=$("view"),ccam=$("cam"),zbadge=$("zbadge"),cpts=new Map();
+const cview=$("view"),cstage=$("stage"),zbadge=$("zbadge"),cpts=new Map();
 function syncZoomBtns(){
   document.querySelectorAll(".zbtn").forEach(b=>b.classList.toggle("on",Math.abs(+b.dataset.z-cz)<0.08));
 }
@@ -538,7 +1247,7 @@ function cplace(){
   if(cz<=1.005){cz=1;cx=0;cy=0}
   const w=cview.clientWidth,h=cview.clientHeight;
   cx=Math.min(0,Math.max(w-w*cz,cx));cy=Math.min(0,Math.max(h-h*cz,cy));
-  ccam.style.transform=cz===1?"":`translate(${cx}px,${cy}px) scale(${cz})`;
+  cstage.style.transform=cz===1?"":`translate(${cx}px,${cy}px) scale(${cz})`;
   cview.classList.toggle("z",cz>1);if(cz===1)cview.classList.remove("drag");
   zbadge.hidden=cz===1;
   if(cz>1)zbadge.textContent=cz.toFixed(1)+"× ↺";
@@ -554,7 +1263,7 @@ document.querySelectorAll(".zbtn").forEach(b=>b.onclick=()=>setZoomPreset(+b.dat
 function czoom(f,px,py){const n=Math.min(6,Math.max(1,cz*f));cx=px-(px-cx)*n/cz;cy=py-(py-cy)*n/cz;cz=n;cplace()}
 const cpos=e=>{const r=cview.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
 cview.addEventListener("wheel",e=>{if(tab!=="camera")return;e.preventDefault();czoom(e.deltaY<0?1.2:1/1.2,...cpos(e))},{passive:false});
-cview.onpointerdown=e=>{if(tab!=="camera"||e.target===zbadge)return;cpts.set(e.pointerId,cpos(e));cmoved=false;if(cz>1){try{cview.setPointerCapture(e.pointerId)}catch(err){}cview.classList.add("drag")}cpd=0};
+cview.onpointerdown=e=>{if(tab!=="camera"||e.target===zbadge||alignMode)return;cpts.set(e.pointerId,cpos(e));cmoved=false;if(cz>1){try{cview.setPointerCapture(e.pointerId)}catch(err){}cview.classList.add("drag")}cpd=0};
 cview.onpointermove=e=>{if(tab!=="camera"||!cpts.has(e.pointerId))return;const o=cpts.get(e.pointerId),p=cpos(e);cpts.set(e.pointerId,p);if(Math.hypot(p[0]-o[0],p[1]-o[1])>2)cmoved=true;if(cpts.size===2){const[a,b]=[...cpts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(cpd)czoom(d/cpd,(a[0]+b[0])/2,(a[1]+b[1])/2);cpd=d}else if(cz>1){cx+=p[0]-o[0];cy+=p[1]-o[1];cplace()}};
 cview.onpointerup=cview.onpointercancel=cview.onpointerleave=e=>{const wt=tab==="camera"&&e.type==="pointerup"&&e.pointerType==="touch"&&cpts.size===1&&!cmoved;cpts.delete(e.pointerId);if(!cpts.size)cview.classList.remove("drag");cpd=0;if(wt){const now=Date.now();if(now-clastTap<300){setZoomPreset(cz>1?1:2);clastTap=0}else clastTap=now}};
 zbadge.onpointerdown=e=>e.stopPropagation();
@@ -619,6 +1328,57 @@ $("stouch").onclick=async()=>{if(touchBusy)return;touchBusy=true;applyTouchUI();
 $("srotate").onclick=()=>{releaseActive();sRot=ROTS[(ROTS.indexOf(sRot)+1)%ROTS.length];try{localStorage.setItem(ROT_KEY,String(sRot))}catch(e){}applyTouchUI();stopScreenPoll();loadScreenFrame()};
 $("srefresh").onclick=()=>{stopScreenPoll();loadScreenFrame()};
 
+// One-click clean PNG snapshot (live frame + active overlays)
+async function takeSnapshot(){
+  const img=$("cam");
+  if(!img||!img.complete||!img.naturalWidth)return;
+  const w=img.naturalWidth,h=img.naturalHeight;
+  const c=document.createElement("canvas");
+  c.width=w;c.height=h;
+  const g=c.getContext("2d");
+  g.drawImage(img,0,0,w,h);
+  const bsvg=$("bed_svg");
+  if(bsvg&&bsvg.style.display!=="none"){
+    try{
+      const xml=new XMLSerializer().serializeToString(bsvg);
+      const blob=new Blob([xml],{type:"image/svg+xml;charset=utf-8"});
+      const url=URL.createObjectURL(blob);
+      await new Promise(res=>{
+        const si=new Image();
+        si.onload=()=>{g.drawImage(si,0,0,w,h);URL.revokeObjectURL(url);res()};
+        si.onerror=()=>{URL.revokeObjectURL(url);res()};
+        si.src=url;
+      });
+    }catch(e){}
+  }
+  if(OV.watermark){
+    g.save();g.font="700 18px system-ui,sans-serif";g.fillStyle="rgba(255,255,255,0.82)";
+    g.shadowColor="#000";g.shadowBlur=6;g.fillText("CH",16,28);g.restore();
+  }
+  const hud=$("ov_hud");
+  if(OV.telemetry_hud&&hud&&!hud.hidden&&hud.textContent){
+    const lines=hud.textContent.split("\n").filter(Boolean);
+    if(lines.length){
+      g.save();g.font="600 16px ui-monospace,SFMono-Regular,Menlo,monospace";
+      let mw=0;for(const l of lines)mw=Math.max(mw,g.measureText(l).width);
+      const pad=10,lh=22,bh=lines.length*lh+pad*2-4;
+      g.fillStyle="rgba(0,0,0,0.72)";g.fillRect(14,h-bh-14,mw+pad*2,bh);
+      g.fillStyle="#f0f4f8";
+      lines.forEach((l,i)=>g.fillText(l,14+pad,h-bh-14+pad+14+i*lh));
+      g.restore();
+    }
+  }
+  c.toBlob(blob=>{
+    if(!blob)return;
+    const d=new Date(),p=n=>String(n).padStart(2,"0");
+    const name=`beacon-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.png`;
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(blob);a.download=name;a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  },"image/png");
+}
+if($("snap_btn"))$("snap_btn").onclick=takeSnapshot;
+
 // Tabs & 3-page switcher
 function setPg(n){
   pg=n;try{localStorage.setItem(PG_KEY,String(n))}catch(e){}
@@ -642,14 +1402,18 @@ async function refreshState(force){
   try{const j=await api("/api/state");if(force||!(sending||Date.now()<busyUntil)){S=j;render()}}
   catch(e){if(S){S.camera=false;render()}}
 }
-function stopTimers(){releaseActive();stopVideo();stopScreenPoll();clearInterval(fpsT);clearInterval(telT);clearInterval(stateT);clearInterval(lampT);clearInterval(ovT)}
+function stopTimers(){releaseActive();stopPipLoop();stopVideo();stopScreenPoll();clearInterval(fpsT);clearInterval(telT);clearInterval(stateT);clearInterval(lampT);clearInterval(ovT);clearInterval(ovDataT);wsStop()}
 function startTimers(){
   stopTimers();if(document.hidden)return;
   if(tab==="camera"){
     useMjpeg=true;startVideo();refreshFps();refreshTelemetry();
     fpsT=setInterval(refreshFps,2000);
     telT=setInterval(refreshTelemetry,2500);
+    if(OV.nozzle_pip)startPipLoop();
     ovT=setInterval(tickOverlays,1800);
+    if(OV.bed_mesh_ghost||OV.model_ghost)refreshPrintOverlays(true);
+    ovDataT=setInterval(refreshPrintOverlays,5000);
+    wsConnect();
   }else loadScreenFrame();
   stateT=setInterval(()=>refreshState(0),8000);
   lampT=setInterval(()=>{if(S&&S.config&&S.config.light_host)lampGo(null)},15000);

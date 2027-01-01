@@ -34,7 +34,7 @@
 #define malloc_trim(x) ((void)(x))           /* musl gives memory back by itself */
 #endif
 
-#define VERSION "0.4.0"
+#define VERSION "0.4.5"
 #define WEB_PORT 8796
 #define MAX_BODY 65536
 #define MAX_CONN 12
@@ -62,6 +62,10 @@ static long long fps_cache_port;
 static double tel_cache_at;
 static char *tel_cache_json;
 #define TEL_CACHE_TTL 1.0
+
+static double ov_cache_at;
+static char *ov_cache_json;
+#define OV_CACHE_TTL 5.0
 #define MOONRAKER_PORT 7125
 #define PRESET_DIFFUSED "Chamber - 60Hz - Diffused"
 #define PRESET_UNI "Chamber - 60Hz - Uni"
@@ -587,6 +591,25 @@ static void reply_telemetry(int fd)
                     if (!ext) ext = jget(st, "extruder");
                     jset(out, "ok", jbool(1));
                     jset(out, "active_tool", jstr(active_ext));
+                    {
+                        const Json *pos = th ? jget(th, "position") : NULL;
+                        double xmm = 0.0, ymm = 0.0, zmm = 0.0;
+                        if (pos && pos->t == J_ARR && pos->len >= 1 &&
+                            jto_double(pos->items[0], &xmm) == 0 && isfinite(xmm))
+                            jset(out, "x_mm", jdbl(xmm));
+                        else
+                            jset(out, "x_mm", jnull());
+                        if (pos && pos->t == J_ARR && pos->len >= 2 &&
+                            jto_double(pos->items[1], &ymm) == 0 && isfinite(ymm))
+                            jset(out, "y_mm", jdbl(ymm));
+                        else
+                            jset(out, "y_mm", jnull());
+                        if (pos && pos->t == J_ARR && pos->len >= 3 &&
+                            jto_double(pos->items[2], &zmm) == 0 && isfinite(zmm))
+                            jset(out, "z_mm", jdbl(zmm));
+                        else
+                            jset(out, "z_mm", jnull());
+                    }
 
                     {
                         Json *nt = jobj(), *bt = jobj(), *ct = jobj();
@@ -649,6 +672,159 @@ static void reply_telemetry(int fd)
             free(tel_cache_json);
             tel_cache_json = xstrdup(txt);
             tel_cache_at = mono();
+            pthread_mutex_unlock(&mu);
+            reply(fd, 200, "application/json; charset=utf-8", txt, n);
+            free(txt);
+            json_free(out);
+        }
+    }
+}
+
+static size_t url_encode_q(const char *s, char *out, size_t outsz)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t j = 0;
+    if (!out || outsz == 0) return 0;
+    for (size_t i = 0; s && s[i] && j + 4 < outsz; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            out[j++] = (char)c;
+        } else {
+            out[j++] = '%';
+            out[j++] = hex[c >> 4];
+            out[j++] = hex[c & 15];
+        }
+    }
+    out[j] = '\0';
+    return j;
+}
+
+static void reply_print_overlays(int fd)
+{
+    double now = mono();
+    char *cached = NULL;
+    pthread_mutex_lock(&mu);
+    if (ov_cache_json && ov_cache_at > 0 && (now - ov_cache_at) < OV_CACHE_TTL)
+        cached = xstrdup(ov_cache_json);
+    pthread_mutex_unlock(&mu);
+    if (cached) {
+        reply(fd, 200, "application/json; charset=utf-8", cached, strlen(cached));
+        free(cached);
+        return;
+    }
+
+    {
+        HttpResp r;
+        Json *out = jobj();
+        char url[2048];
+        char fname[512] = "";
+        jset(out, "ok", jbool(0));
+        jset(out, "filename", jnull());
+        jset(out, "object_height", jnull());
+        jset(out, "layer_height", jnull());
+        jset(out, "layer_count", jnull());
+        jset(out, "first_layer_height", jnull());
+        jset(out, "bed_mesh", jnull());
+        jset(out, "objects", jarr());
+
+        snprintf(url, sizeof(url),
+                 "http://127.0.0.1:%d/printer/objects/query?bed_mesh&exclude_object&print_stats",
+                 MOONRAKER_PORT);
+
+        if (http_request("GET", url, "Accept: application/json\r\n", NULL, 0, 2, 262144, &r) == 0) {
+            if (r.status == 200 && r.len > 0 && r.len <= 262144) {
+                Json *j = json_parse(r.body, r.len, NULL, 0);
+                const Json *res = j ? jget(j, "result") : NULL;
+                const Json *st = res ? jget(res, "status") : NULL;
+                if (st && st->t == J_OBJ) {
+                    const Json *ps = jget(st, "print_stats");
+                    const Json *bm = jget(st, "bed_mesh");
+                    const Json *eo = jget(st, "exclude_object");
+                    jset(out, "ok", jbool(1));
+
+                    if (ps && ps->t == J_OBJ) {
+                        const char *fn = jstr_or(ps, "filename", "");
+                        if (fn && fn[0]) {
+                            snprintf(fname, sizeof(fname), "%s", fn);
+                            jset(out, "filename", jstr(fname));
+                        }
+                    }
+
+                    if (bm && bm->t == J_OBJ) {
+                        const Json *mat = jget(bm, "probed_matrix");
+                        if (!mat || mat->t != J_ARR || mat->len == 0)
+                            mat = jget(bm, "mesh_matrix");
+                        if (mat && mat->t == J_ARR && mat->len > 0) {
+                            Json *bmo = jobj();
+                            const char *pn = jstr_or(bm, "profile_name", "");
+                            const Json *bmin = jget(bm, "mesh_min");
+                            const Json *bmax = jget(bm, "mesh_max");
+                            jset(bmo, "profile_name", (pn && pn[0]) ? jstr(pn) : jnull());
+                            jset(bmo, "mesh_min", (bmin && bmin->t == J_ARR && bmin->len >= 2) ? json_dup(bmin) : jnull());
+                            jset(bmo, "mesh_max", (bmax && bmax->t == J_ARR && bmax->len >= 2) ? json_dup(bmax) : jnull());
+                            jset(bmo, "probed_matrix", json_dup(mat));
+                            jset(out, "bed_mesh", bmo);
+                        }
+                    }
+
+                    if (eo && eo->t == J_OBJ) {
+                        const Json *objs = jget(eo, "objects");
+                        if (objs && objs->t == J_ARR && objs->len > 0) {
+                            Json *oarr = jarr();
+                            for (size_t i = 0; i < objs->len; i++) {
+                                const Json *item = objs->items[i];
+                                if (!item || item->t != J_OBJ) continue;
+                                Json *o = jobj();
+                                const char *oname = jstr_or(item, "name", "");
+                                const Json *center = jget(item, "center");
+                                const Json *poly = jget(item, "polygon");
+                                jset(o, "name", jstr(oname));
+                                jset(o, "center", (center && center->t == J_ARR) ? json_dup(center) : jnull());
+                                jset(o, "polygon", (poly && poly->t == J_ARR) ? json_dup(poly) : jarr());
+                                jpush(oarr, o);
+                            }
+                            jset(out, "objects", oarr);
+                        }
+                    }
+                }
+                json_free(j);
+            }
+            http_resp_free(&r);
+        } else {
+            jset(out, "error", jstr("moonraker unavailable"));
+        }
+
+        if (fname[0]) {
+            char enc[1536];
+            HttpResp mr;
+            url_encode_q(fname, enc, sizeof(enc));
+            snprintf(url, sizeof(url),
+                     "http://127.0.0.1:%d/server/files/metadata?filename=%s",
+                     MOONRAKER_PORT, enc);
+            if (http_request("GET", url, "Accept: application/json\r\n", NULL, 0, 2, 65536, &mr) == 0) {
+                if (mr.status == 200 && mr.len > 0 && mr.len <= 65536) {
+                    Json *mj = json_parse(mr.body, mr.len, NULL, 0);
+                    const Json *mres = mj ? jget(mj, "result") : NULL;
+                    if (mres && mres->t == J_OBJ) {
+                        copy_num_field(out, "object_height", mres, "object_height");
+                        copy_num_field(out, "layer_height", mres, "layer_height");
+                        copy_num_field(out, "layer_count", mres, "layer_count");
+                        copy_num_field(out, "first_layer_height", mres, "first_layer_height");
+                    }
+                    json_free(mj);
+                }
+                http_resp_free(&mr);
+            }
+        }
+
+        {
+            size_t n = 0;
+            char *txt = json_dump(out, -1, 0, &n);
+            pthread_mutex_lock(&mu);
+            free(ov_cache_json);
+            ov_cache_json = xstrdup(txt);
+            ov_cache_at = mono();
             pthread_mutex_unlock(&mu);
             reply(fd, 200, "application/json; charset=utf-8", txt, n);
             free(txt);
@@ -1607,6 +1783,7 @@ static void handle(Req *q)
         else if (!strcmp(q->path, "/screen/status")) reply_screen_status(q->fd);
         else if (!strcmp(q->path, "/api/fps")) reply_fps(q->fd);
         else if (!strcmp(q->path, "/api/telemetry")) reply_telemetry(q->fd);
+        else if (!strcmp(q->path, "/api/print_overlays")) reply_print_overlays(q->fd);
         else if (!strcmp(q->path, "/api/gc200")) reply_json(q->fd, 200, gc200_status_json());
         else if (!strcmp(q->path, "/api/xu4")) reply_json(q->fd, 200, xu4_state_json(DEV));
         else if (!strcmp(q->path, "/api/state")) reply_state(q->fd, NULL);
