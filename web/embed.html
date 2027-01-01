@@ -37,7 +37,12 @@ a.btn{font-size:11px;color:var(--mut);padding:4px 7px}
 #view{position:relative;flex:1;min-height:0;background:#000;border-radius:8px;overflow:hidden;border:1px solid var(--line);touch-action:pan-y;user-select:none}
 #view.z{touch-action:none;cursor:grab}
 #view.z.drag{cursor:grabbing}
-#cam{position:relative;z-index:1;width:100%;height:100%;object-fit:contain;display:block;transform-origin:0 0;-webkit-user-drag:none;user-select:none}
+#stage{position:relative;z-index:1;width:100%;height:100%;transform-origin:0 0}
+#cam{position:relative;z-index:1;width:100%;height:100%;object-fit:contain;display:block;-webkit-user-drag:none;user-select:none}
+#bed_svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;display:block;overflow:visible}
+#bed_svg.aligning{pointer-events:auto;touch-action:none}
+.c-handle{cursor:grab;pointer-events:all}
+.c-handle:active{cursor:grabbing}
 #ov_canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
 #ov_guides{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;display:block}
 #ov_hud{position:absolute;left:7px;bottom:7px;padding:4px 7px;border-radius:6px;background:#000000b8;border:1px solid #ffffff22;color:#f0f4f8;font:10.5px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none;z-index:4;max-width:74%;white-space:pre-line}
@@ -118,27 +123,23 @@ a.btn{font-size:11px;color:var(--mut);padding:4px 7px}
   <div class="pane-cam" id="pane_cam">
     <div class="top-half">
       <div id="view">
-        <img id="cam" alt="" draggable="false">
+        <div id="stage">
+          <img id="cam" alt="" draggable="false">
+          <svg id="bed_svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" style="display:none">
+            <g id="g_mesh" style="display:none" visibility="hidden"></g>
+            <g id="g_model" style="display:none" visibility="hidden"></g>
+            <g id="g_calib" style="display:none" visibility="hidden"></g>
+          </svg>
+        </div>
         <canvas id="ov_canvas"></canvas>
+        <!-- Screen-space safe zones (stay outside #stage pan/zoom transform) -->
         <svg id="ov_guides" viewBox="0 0 160 90" preserveAspectRatio="xMidYMid meet" style="display:none">
-          <!-- Safe-zone & framing guides -->
           <g id="g_safe" style="display:none" visibility="hidden">
             <rect x="2.5" y="2.5" width="155" height="85" fill="none" stroke="#cbd5e1" stroke-opacity=".7" stroke-width=".85" stroke-dasharray="3 2"/>
             <rect x="54.7" y="1" width="50.6" height="88" fill="none" stroke="#ff7a1a" stroke-opacity=".95" stroke-width="1.15" stroke-dasharray="3.2 2"/>
             <text x="56.8" y="6.8" fill="#ff7a1a" font-size="4.2" font-weight="700" font-family="ui-monospace,monospace">9:16</text>
             <rect x="28" y="38" width="44" height="32" rx="2" fill="#2ecc7122" stroke="#2ecc71" stroke-opacity=".95" stroke-width="1.05"/>
             <text x="30.2" y="43.5" fill="#2ecc71" font-size="3.9" font-weight="700" font-family="ui-monospace,monospace">OPT</text>
-          </g>
-          <!-- Bed-mesh / footprint ghost -->
-          <g id="g_mesh" style="display:none" visibility="hidden">
-            <polygon points="22,74 138,74 124,26 36,26" fill="#38bdf822" stroke="#38bdf8" stroke-opacity=".88" stroke-width="1.0"/>
-            <line x1="29" y1="50" x2="131" y2="50" stroke="#38bdf8" stroke-opacity=".55" stroke-width=".6"/>
-            <line x1="80" y1="26" x2="80" y2="74" stroke="#38bdf8" stroke-opacity=".55" stroke-width=".6"/>
-          </g>
-          <!-- Finished-model ghost wireframe silhouette -->
-          <g id="g_model" style="display:none" visibility="hidden">
-            <polygon points="62,68 98,68 94,40 66,40" fill="#a78bfa26" stroke="#a78bfa" stroke-opacity=".92" stroke-width="1.05" stroke-dasharray="2.4 1.6"/>
-            <polygon points="66,40 94,40 88,33 72,33" fill="#a78bfa1c" stroke="#a78bfa" stroke-opacity=".88" stroke-width=".9"/>
           </g>
         </svg>
         <div id="pip" hidden><canvas id="pip_c" width="240" height="135"></canvas></div>
@@ -255,8 +256,16 @@ a.btn{font-size:11px;color:var(--mut);padding:4px 7px}
             <label class="tog"><span>Nozzle-Cam PiP<small>Smooth rAF mirror from live feed</small></span><input type="checkbox" data-ov="nozzle_pip"></label>
             <label class="tog"><span>Safe-Zone &amp; Framing Guides<small>TikTok 9:16, Fluidd 16:9, green optimal zone</small></span><input type="checkbox" data-ov="safe_zones"></label>
             <label class="tog"><span>Clipping Heatmap<small>Red blown whites / blue crushed blacks</small></span><input type="checkbox" data-ov="clipping_heatmap"></label>
-            <label class="tog"><span>Bed-Mesh / Footprint Ghost<small>Adaptive bed overlay guide</small></span><input type="checkbox" data-ov="bed_mesh_ghost"></label>
-            <label class="tog"><span>Finished-Model Ghost<small>Silhouette reference overlay</small></span><input type="checkbox" data-ov="model_ghost"></label>
+            <label class="tog"><span>Bed-Mesh / Footprint Ghost<small>Perspective-projected 4×4 grid (tracks live Z)</small></span><input type="checkbox" data-ov="bed_mesh_ghost"></label>
+            <label class="tog"><span>Finished-Model Ghost<small>Perspective wireframe prism sitting flat on plate</small></span><input type="checkbox" data-ov="model_ghost"></label>
+            <label class="tog"><span>Align Bed (2-Plane Z Calib)<small id="calib_st">Preset: C5 Pro left-wall (drag 4 corners on plate)</small></span><input type="checkbox" id="cb_align"></label>
+            <div id="calib_bar" hidden style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:4px 0 2px">
+              <button type="button" class="mini on" id="c_plane_hi">High Z (0)</button>
+              <button type="button" class="mini" id="c_plane_lo">Low Z (100)</button>
+              <button type="button" class="mini pri" id="c_save_plane">Save Plane</button>
+              <button type="button" class="mini" id="c_reset">Reset</button>
+              <span id="c_z_read" style="font-size:10.5px;color:var(--mut);margin-left:auto;font-family:ui-monospace,monospace">Z: --</span>
+            </div>
             <label class="tog"><span>CH Lighthouse Watermark<small>Subtle corner badge</small></span><input type="checkbox" data-ov="watermark"></label>
             <label class="tog"><span>GC200 Hardware Accel<small id="gc_info">Checking /dev/c5_2d...</small></span><input type="checkbox" data-ov="gc200_accel"></label>
             <div class="row" style="margin-top:4px">
@@ -432,6 +441,229 @@ $("l_warm").onclick=()=>lampGo({on:1,brightness:40,kelvin:3200});
 $("l_day").onclick=()=>lampGo({on:1,brightness:65,kelvin:5200});
 $("l_bright").onclick=()=>lampGo({on:1,brightness:100,kelvin:5600});
 
+// ---------------- 4-corner perspective homography + 2-plane Z calibration ----------------
+const BED_CALIB_KEY="cb-bed-calib-v1";
+const SVG_NS="http://www.w3.org/2000/svg";
+/* Default Creator 5 Pro left-wall camera corners at Z=0 (editable preset in localStorage):
+ * order: [BL, BR, FR, FL] corresponding to bed (u,v): (0,0), (1,0), (1,1), (0,1). */
+const DEFAULT_CALIB={
+  z_top:0,
+  z_low:100,
+  high:[[0.19,0.43],[0.59,0.35],[0.85,0.66],[0.49,0.94]],
+  low:null
+};
+function cloneCorners(c){return c.map(pt=>[pt[0],pt[1]])}
+let BED_CALIB={z_top:0,z_low:100,high:cloneCorners(DEFAULT_CALIB.high),low:null};
+try{
+  const sv=JSON.parse(localStorage.getItem(BED_CALIB_KEY)||"null");
+  if(sv&&Array.isArray(sv.high)&&sv.high.length===4){
+    BED_CALIB.z_top=Number.isFinite(+sv.z_top)?+sv.z_top:0;
+    BED_CALIB.z_low=Number.isFinite(+sv.z_low)?+sv.z_low:100;
+    BED_CALIB.high=cloneCorners(sv.high);
+    BED_CALIB.low=(Array.isArray(sv.low)&&sv.low.length===4)?cloneCorners(sv.low):null;
+  }
+}catch(e){}
+function saveBedCalib(){try{localStorage.setItem(BED_CALIB_KEY,JSON.stringify(BED_CALIB))}catch(e){}}
+
+let liveZ=null,alignMode=false,alignPlane="high",dragCorner=-1;
+const CORNER_LABELS=["BL","BR","FR","FL"];
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+
+/* Solve 8x8 linear system A*x = b for projective homography H: (u,v) -> (x,y). */
+function solveHomography(quad){
+  const src=[[0,0],[1,0],[1,1],[0,1]];
+  const A=[],b=[];
+  for(let i=0;i<4;i++){
+    const u=src[i][0],v=src[i][1],x=quad[i][0],y=quad[i][1];
+    A.push([u,v,1,0,0,0,-u*x,-v*x]);b.push(x);
+    A.push([0,0,0,u,v,1,-u*y,-v*y]);b.push(y);
+  }
+  const n=8;
+  for(let col=0;col<n;col++){
+    let piv=col;
+    for(let r=col+1;r<n;r++)if(Math.abs(A[r][col])>Math.abs(A[piv][col]))piv=r;
+    if(Math.abs(A[piv][col])<1e-10)return null;
+    if(piv!==col){let t=A[col];A[col]=A[piv];A[piv]=t;t=b[col];b[col]=b[piv];b[piv]=t}
+    const d=A[col][col];
+    for(let c=col;c<n;c++)A[col][c]/=d;
+    b[col]/=d;
+    for(let r=0;r<n;r++){
+      if(r===col)continue;
+      const f=A[r][col];
+      for(let c=col;c<n;c++)A[r][c]-=f*A[col][c];
+      b[r]-=f*b[col];
+    }
+  }
+  return b; // [h0..h7], h8=1
+}
+
+/* Compute active 4 bed corners interpolated by live z_mm (or active calibration plane). */
+function getActiveQuad(){
+  if(alignMode){
+    if(alignPlane==="low"){
+      if(BED_CALIB.low)return cloneCorners(BED_CALIB.low);
+      // Seed low plane preview using downward parallax fallback
+      return BED_CALIB.high.map(pt=>[pt[0],clamp(pt[1]+0.16,0.02,0.98)]);
+    }
+    return cloneCorners(BED_CALIB.high);
+  }
+  const z=liveZ!=null&&Number.isFinite(liveZ)?liveZ:0;
+  if(BED_CALIB.low){
+    const span=BED_CALIB.z_low-BED_CALIB.z_top;
+    const t=Math.abs(span)>0.5?clamp((z-BED_CALIB.z_top)/span,0,1.5):0;
+    return BED_CALIB.high.map((hi,i)=>{
+      const lo=BED_CALIB.low[i];
+      return[hi[0]+(lo[0]-hi[0])*t,hi[1]+(lo[1]-hi[1])*t];
+    });
+  }
+  // Single-plane fallback: gentle downward parallax per mm of Z drop
+  const dy=clamp(z,0,260)*0.0018;
+  return BED_CALIB.high.map(pt=>[pt[0],clamp(pt[1]+dy,0.0,1.25)]);
+}
+
+function projectUvH(H,u,v,hMm){
+  const w=H[6]*u+H[7]*v+1;
+  const x=(H[0]*u+H[1]*v+H[2])/w;
+  let y=(H[3]*u+H[4]*v+H[5])/w;
+  if(hMm)y-=hMm*0.00145;
+  return[x*1000,y*1000];
+}
+
+function svgEl(tag,attrs){
+  const e=document.createElementNS(SVG_NS,tag);
+  for(const k in attrs)e.setAttribute(k,String(attrs[k]));
+  return e;
+}
+
+function renderBedOverlays(){
+  const bsvg=$("bed_svg"),gm=$("g_mesh"),gmod=$("g_model"),gc=$("g_calib");
+  const showMesh=!!OV.bed_mesh_ghost||alignMode;
+  const showModel=!!OV.model_ghost;
+  const anyBed=showMesh||showModel||alignMode;
+  setSvgShow(bsvg,anyBed);
+  bsvg.classList.toggle("aligning",alignMode);
+  setSvgShow(gm,showMesh);
+  setSvgShow(gmod,showModel);
+  setSvgShow(gc,alignMode);
+
+  const zTxt=liveZ!=null?`Z: ${liveZ.toFixed(1)} mm`:"Z: --";
+  const zr=$("c_z_read");if(zr)zr.textContent=zTxt;
+  const cs=$("calib_st");
+  if(cs)cs.textContent=BED_CALIB.low?`2-plane saved (${BED_CALIB.z_top}→${BED_CALIB.z_low} mm)`:`1-plane preset (${BED_CALIB.z_top} mm + parallax)`;
+  if(!anyBed)return;
+
+  const quad=getActiveQuad();
+  const H=solveHomography(quad);
+  if(!H)return;
+
+  // Bed-Mesh / Footprint Ghost: outer border + 4x4 inner lines flat on bed quad
+  if(showMesh){
+    gm.textContent="";
+    const c=[projectUvH(H,0,0,0),projectUvH(H,1,0,0),projectUvH(H,1,1,0),projectUvH(H,0,1,0)];
+    gm.append(svgEl("polygon",{
+      points:c.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+      fill:"#38bdf81c",stroke:"#38bdf8","stroke-opacity":".9","stroke-width":"3.2"
+    }));
+    const steps=[0.2,0.4,0.6,0.8];
+    for(const t of steps){
+      const a=projectUvH(H,t,0,0),b=projectUvH(H,t,1,0);
+      gm.append(svgEl("line",{x1:a[0].toFixed(1),y1:a[1].toFixed(1),x2:b[0].toFixed(1),y2:b[1].toFixed(1),stroke:"#38bdf8","stroke-opacity":".58","stroke-width":"1.8"}));
+      const d=projectUvH(H,0,t,0),e=projectUvH(H,1,t,0);
+      gm.append(svgEl("line",{x1:d[0].toFixed(1),y1:d[1].toFixed(1),x2:e[0].toFixed(1),y2:e[1].toFixed(1),stroke:"#38bdf8","stroke-opacity":".58","stroke-width":"1.8"}));
+    }
+  }
+
+  // Finished-Model Ghost: perspective-projected wireframe footprint + prism (40 mm tall)
+  if(showModel){
+    gmod.textContent="";
+    const u0=0.34,u1=0.66,v0=0.34,v1=0.66,h=40;
+    const b=[projectUvH(H,u0,v0,0),projectUvH(H,u1,v0,0),projectUvH(H,u1,v1,0),projectUvH(H,u0,v1,0)];
+    const tp=[projectUvH(H,u0,v0,h),projectUvH(H,u1,v0,h),projectUvH(H,u1,v1,h),projectUvH(H,u0,v1,h)];
+    gmod.append(svgEl("polygon",{
+      points:b.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+      fill:"#a78bfa22",stroke:"#a78bfa","stroke-opacity":".9","stroke-width":"2.6","stroke-dasharray":"12 8"
+    }));
+    for(let i=0;i<4;i++){
+      gmod.append(svgEl("line",{x1:b[i][0].toFixed(1),y1:b[i][1].toFixed(1),x2:tp[i][0].toFixed(1),y2:tp[i][1].toFixed(1),stroke:"#a78bfa","stroke-opacity":".72","stroke-width":"2.0","stroke-dasharray":"8 6"}));
+    }
+    gmod.append(svgEl("polygon",{
+      points:tp.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+      fill:"#a78bfa18",stroke:"#c4b5fd","stroke-opacity":".95","stroke-width":"2.6"
+    }));
+  }
+
+  // Interactive 4-corner handles during Align Bed mode
+  if(alignMode){
+    gc.textContent="";
+    for(let i=0;i<4;i++){
+      const x=quad[i][0]*1000,y=quad[i][1]*1000;
+      const g=svgEl("g",{class:"c-handle","data-idx":i});
+      g.append(svgEl("circle",{cx:x.toFixed(1),cy:y.toFixed(1),r:"26",fill:"#ff7a1a55",stroke:"#fff","stroke-width":"4"}));
+      const tx=svgEl("text",{x:(x+32).toFixed(1),y:(y+8).toFixed(1),fill:"#fff","font-size":"28","font-weight":"700","font-family":"ui-monospace,monospace"});
+      tx.textContent=CORNER_LABELS[i];
+      g.append(tx);
+      g.addEventListener("pointerdown",ev=>{
+        ev.stopPropagation();ev.preventDefault();
+        dragCorner=i;
+        try{bsvg.setPointerCapture(ev.pointerId)}catch(e){}
+      });
+      gc.append(g);
+    }
+  }
+}
+
+$("bed_svg").addEventListener("pointermove",ev=>{
+  if(!alignMode||dragCorner<0)return;
+  ev.stopPropagation();
+  const r=$("bed_svg").getBoundingClientRect();
+  if(!r.width||!r.height)return;
+  const nx=clamp((ev.clientX-r.left)/r.width,0,1);
+  const ny=clamp((ev.clientY-r.top)/r.height,0,1);
+  if(alignPlane==="low"){
+    if(!BED_CALIB.low)BED_CALIB.low=BED_CALIB.high.map(pt=>[pt[0],clamp(pt[1]+0.16,0.02,0.98)]);
+    BED_CALIB.low[dragCorner]=[nx,ny];
+  }else{
+    BED_CALIB.high[dragCorner]=[nx,ny];
+  }
+  renderBedOverlays();
+});
+function endCornerDrag(ev){
+  if(dragCorner>=0){
+    dragCorner=-1;
+    saveBedCalib();
+    if(ev)ev.stopPropagation();
+  }
+}
+$("bed_svg").addEventListener("pointerup",endCornerDrag);
+$("bed_svg").addEventListener("pointercancel",endCornerDrag);
+
+$("cb_align").onchange=e=>{
+  alignMode=e.target.checked;
+  $("calib_bar").hidden=!alignMode;
+  renderBedOverlays();
+  if(alignMode)refreshTelemetry();
+};
+$("c_plane_hi").onclick=()=>{alignPlane="high";$("c_plane_hi").classList.add("on");$("c_plane_lo").classList.remove("on");renderBedOverlays()};
+$("c_plane_lo").onclick=()=>{alignPlane="low";$("c_plane_lo").classList.add("on");$("c_plane_hi").classList.remove("on");renderBedOverlays()};
+$("c_save_plane").onclick=()=>{
+  if(alignPlane==="low"){
+    if(!BED_CALIB.low)BED_CALIB.low=BED_CALIB.high.map(pt=>[pt[0],clamp(pt[1]+0.16,0.02,0.98)]);
+    if(liveZ!=null&&liveZ>BED_CALIB.z_top+1)BED_CALIB.z_low=Math.round(liveZ);
+    toast(`Saved Low Z plane (${BED_CALIB.z_low} mm)`);
+  }else{
+    if(liveZ!=null&&liveZ>=0&&liveZ<BED_CALIB.z_low-1)BED_CALIB.z_top=Math.round(liveZ);
+    toast(`Saved High Z plane (${BED_CALIB.z_top} mm)`);
+  }
+  saveBedCalib();
+  renderBedOverlays();
+};
+$("c_reset").onclick=()=>{
+  BED_CALIB={z_top:0,z_low:100,high:cloneCorners(DEFAULT_CALIB.high),low:null};
+  saveBedCalib();
+  renderBedOverlays();
+  toast("Reset bed corners to C5 Pro left-wall defaults");
+};
+
 // Overlays persistence & rendering
 function setSvgShow(el,show){
   if(!el)return;
@@ -459,11 +691,9 @@ function startPipLoop(){
 }
 function applyOverlaysUI(){
   document.querySelectorAll("[data-ov]").forEach(cb=>{cb.checked=!!OV[cb.dataset.ov]});
-  const anyGuide=!!(OV.safe_zones||OV.bed_mesh_ghost||OV.model_ghost);
-  setSvgShow($("ov_guides"),anyGuide);
+  setSvgShow($("ov_guides"),!!OV.safe_zones);
   setSvgShow($("g_safe"),!!OV.safe_zones);
-  setSvgShow($("g_mesh"),!!OV.bed_mesh_ghost);
-  setSvgShow($("g_model"),!!OV.model_ghost);
+  renderBedOverlays();
   $("ov_mark").hidden=!OV.watermark;
   $("ov_hud").hidden=!OV.telemetry_hud;
   $("pip").hidden=!OV.nozzle_pip;
@@ -533,11 +763,12 @@ function fmtEta(sec){
   return h>0?`${h}h ${m%60}m`:`${m}m`;
 }
 async function refreshTelemetry(){
-  if(document.hidden||tab!=="camera"||(pg!==2&&!OV.telemetry_hud))return;
+  if(document.hidden||tab!=="camera"||(pg!==2&&!OV.telemetry_hud&&!OV.bed_mesh_ghost&&!OV.model_ghost&&!alignMode))return;
   try{
     const j=await api("/api/telemetry");
     TEL=j;
     if(!j||!j.ok){$("t_state").textContent="offline";return}
+    if(typeof j.z_mm==="number"&&Number.isFinite(j.z_mm)){liveZ=j.z_mm;if(OV.bed_mesh_ghost||OV.model_ghost||alignMode)renderBedOverlays()}
     const nt=(j.temps&&j.temps.nozzle)||{},bt=(j.temps&&j.temps.bed)||{},ct=(j.temps&&j.temps.chamber)||{};
     $("t_noz").textContent=nt.temp!=null?nt.temp.toFixed(0)+"°C":"--";
     $("t_noz_s").textContent=nt.target!=null?"→ "+nt.target.toFixed(0)+"°C":"";
@@ -573,7 +804,7 @@ async function refreshTelemetry(){
 
 // Zoom presets & gestures
 let cz=1,cx=0,cy=0,cpd=0,cmoved=false,clastTap=0;
-const cview=$("view"),ccam=$("cam"),zbadge=$("zbadge"),cpts=new Map();
+const cview=$("view"),cstage=$("stage"),zbadge=$("zbadge"),cpts=new Map();
 function syncZoomBtns(){
   document.querySelectorAll(".zbtn").forEach(b=>b.classList.toggle("on",Math.abs(+b.dataset.z-cz)<0.08));
 }
@@ -581,7 +812,7 @@ function cplace(){
   if(cz<=1.005){cz=1;cx=0;cy=0}
   const w=cview.clientWidth,h=cview.clientHeight;
   cx=Math.min(0,Math.max(w-w*cz,cx));cy=Math.min(0,Math.max(h-h*cz,cy));
-  ccam.style.transform=cz===1?"":`translate(${cx}px,${cy}px) scale(${cz})`;
+  cstage.style.transform=cz===1?"":`translate(${cx}px,${cy}px) scale(${cz})`;
   cview.classList.toggle("z",cz>1);if(cz===1)cview.classList.remove("drag");
   zbadge.hidden=cz===1;
   if(cz>1)zbadge.textContent=cz.toFixed(1)+"× ↺";
@@ -597,7 +828,7 @@ document.querySelectorAll(".zbtn").forEach(b=>b.onclick=()=>setZoomPreset(+b.dat
 function czoom(f,px,py){const n=Math.min(6,Math.max(1,cz*f));cx=px-(px-cx)*n/cz;cy=py-(py-cy)*n/cz;cz=n;cplace()}
 const cpos=e=>{const r=cview.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
 cview.addEventListener("wheel",e=>{if(tab!=="camera")return;e.preventDefault();czoom(e.deltaY<0?1.2:1/1.2,...cpos(e))},{passive:false});
-cview.onpointerdown=e=>{if(tab!=="camera"||e.target===zbadge)return;cpts.set(e.pointerId,cpos(e));cmoved=false;if(cz>1){try{cview.setPointerCapture(e.pointerId)}catch(err){}cview.classList.add("drag")}cpd=0};
+cview.onpointerdown=e=>{if(tab!=="camera"||e.target===zbadge||alignMode)return;cpts.set(e.pointerId,cpos(e));cmoved=false;if(cz>1){try{cview.setPointerCapture(e.pointerId)}catch(err){}cview.classList.add("drag")}cpd=0};
 cview.onpointermove=e=>{if(tab!=="camera"||!cpts.has(e.pointerId))return;const o=cpts.get(e.pointerId),p=cpos(e);cpts.set(e.pointerId,p);if(Math.hypot(p[0]-o[0],p[1]-o[1])>2)cmoved=true;if(cpts.size===2){const[a,b]=[...cpts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(cpd)czoom(d/cpd,(a[0]+b[0])/2,(a[1]+b[1])/2);cpd=d}else if(cz>1){cx+=p[0]-o[0];cy+=p[1]-o[1];cplace()}};
 cview.onpointerup=cview.onpointercancel=cview.onpointerleave=e=>{const wt=tab==="camera"&&e.type==="pointerup"&&e.pointerType==="touch"&&cpts.size===1&&!cmoved;cpts.delete(e.pointerId);if(!cpts.size)cview.classList.remove("drag");cpd=0;if(wt){const now=Date.now();if(now-clastTap<300){setZoomPreset(cz>1?1:2);clastTap=0}else clastTap=now}};
 zbadge.onpointerdown=e=>e.stopPropagation();
