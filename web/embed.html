@@ -130,6 +130,7 @@ a.btn{font-size:11px;color:var(--mut);padding:4px 7px}
             <g id="g_mesh" style="display:none" visibility="hidden"></g>
             <g id="g_opt" style="display:none" visibility="hidden"></g>
             <g id="g_model" style="display:none" visibility="hidden"></g>
+            <g id="g_auto_pts" style="display:none" visibility="hidden"></g>
             <g id="g_calib" style="display:none" visibility="hidden"></g>
           </svg>
         </div>
@@ -260,13 +261,39 @@ a.btn{font-size:11px;color:var(--mut);padding:4px 7px}
             <label class="tog"><span>Finished-Model Ghost<small>Perspective wireframe prism sitting flat on plate</small></span><input type="checkbox" data-ov="model_ghost"></label>
             <label class="tog"><span>Align Bed (2-Plane Z Calib)<small id="calib_st">Preset: C5 Pro left-wall (drag 4 corners on plate)</small></span><input type="checkbox" id="cb_align"></label>
             <div id="calib_bar" hidden style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:4px 0 2px">
-              <button type="button" class="mini on" id="c_plane_hi">High Z (0)</button>
+              <button type="button" class="mini on" id="c_plane_hi">High Z (5)</button>
               <button type="button" class="mini" id="c_plane_lo">Low Z (100)</button>
               <button type="button" class="mini pri" id="c_save_plane">Save Plane</button>
+              <button type="button" class="mini" id="c_auto" style="border-color:var(--ok);color:var(--ok)" title="Sweep toolhead across Z=5 / Z=100 mm using bottom-edge frame differencing">Auto-Calibrate</button>
+              <button type="button" class="mini" id="c_trace" style="border-color:#38bdf8;color:#38bdf8" title="Park clear at (235,235) and snap saved quad edges to the gold PEI plate border">Trace Plate</button>
               <button type="button" class="mini" id="c_rot" title="Rotate bed XY axis mapping without re-dragging corners">Axis: 270°</button>
               <button type="button" class="mini" id="c_reset">Reset</button>
               <span id="c_z_read" style="font-size:10.5px;color:var(--mut);margin-left:auto;font-family:ui-monospace,monospace">Z: --</span>
-              <span id="c_hint" style="flex-basis:100%;font-size:10.5px;color:var(--mut);line-height:1.25;padding-top:1px">Drag all 4 corners onto the gold plate edges.</span>
+              <span id="c_hint" style="flex-basis:100%;font-size:10.5px;color:var(--mut);line-height:1.25;padding-top:1px">Drag all 4 corners onto the gold plate edges, Auto-Calibrate, or Trace Plate.</span>
+              <div class="ctl" style="flex-basis:100%;gap:2px 6px;padding-top:2px">
+                <label for="c_ghost_z" style="font-size:10px;color:var(--mut)">Ghost Z offset (mm)</label>
+                <div class="v"><span class="val" id="c_ghost_z_v" style="font-size:10px;font-family:ui-monospace,monospace">0.0</span></div>
+                <input type="range" id="c_ghost_z" min="-5" max="5" step="0.1" value="0" style="height:18px">
+              </div>
+              <div id="c_auto_box" hidden style="flex-basis:100%;margin-top:3px;padding:6px 8px;border-radius:6px;background:var(--in);border:1px solid var(--line);display:flex;flex-direction:column;gap:5px">
+                <div class="row" style="gap:6px">
+                  <span id="c_auto_st" style="font-size:10.5px;color:var(--txt);font-family:ui-monospace,monospace;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Ready</span>
+                  <label style="display:inline-flex;align-items:center;gap:4px;font-size:10px;color:var(--mut)"><input type="checkbox" id="c_auto_mid" style="width:13px;height:13px;accent-color:var(--acc)">Mid Z 50</label>
+                  <button type="button" class="mini" id="c_auto_stop" hidden style="border-color:var(--bad);color:var(--bad)">Stop</button>
+                </div>
+                <div id="c_auto_prev_row" hidden style="display:flex;flex-direction:column;gap:4px">
+                  <div class="ctl" style="gap:2px 6px">
+                    <label for="c_auto_off" style="font-size:10px">Tip Y offset (fine-tune)</label>
+                    <div class="v"><span class="val" id="c_auto_off_v" style="font-size:10px;font-family:ui-monospace,monospace">0.00</span></div>
+                    <input type="range" id="c_auto_off" min="-0.08" max="0.16" step="0.005" value="0" style="height:18px">
+                  </div>
+                  <div class="row" style="gap:5px">
+                    <button type="button" class="mini pri" id="c_auto_save">Save Auto Calibration</button>
+                    <button type="button" class="mini" id="c_auto_discard">Discard</button>
+                    <span id="c_auto_meta" style="font-size:10px;color:var(--mut);margin-left:auto;font-family:ui-monospace,monospace"></span>
+                  </div>
+                </div>
+              </div>
             </div>
             <label class="tog"><span>CH Lighthouse Watermark<small>Subtle corner badge</small></span><input type="checkbox" data-ov="watermark"></label>
             <label class="tog"><span>GC200 Hardware Accel<small id="gc_info">Checking /dev/c5_2d...</small></span><input type="checkbox" data-ov="gc200_accel"></label>
@@ -455,7 +482,7 @@ const DEFAULT_CALIB={
   low:null
 };
 function cloneCorners(c){return c.map(pt=>[pt[0],pt[1]])}
-let BED_CALIB={z_top:0,z_low:100,high:cloneCorners(DEFAULT_CALIB.high),low:null};
+let BED_CALIB={z_top:0,z_low:100,high:cloneCorners(DEFAULT_CALIB.high),low:null,ghost_z_off:0};
 try{
   const sv=JSON.parse(localStorage.getItem(BED_CALIB_KEY)||"null");
   if(sv&&Array.isArray(sv.high)&&sv.high.length===4){
@@ -463,6 +490,7 @@ try{
     BED_CALIB.z_low=Number.isFinite(+sv.z_low)?+sv.z_low:100;
     BED_CALIB.high=cloneCorners(sv.high);
     BED_CALIB.low=(Array.isArray(sv.low)&&sv.low.length===4)?cloneCorners(sv.low):null;
+    BED_CALIB.ghost_z_off=Number.isFinite(+sv.ghost_z_off)?clamp(+sv.ghost_z_off,-5,5):0;
   }
 }catch(e){}
 function saveBedCalib(){try{localStorage.setItem(BED_CALIB_KEY,JSON.stringify(BED_CALIB))}catch(e){}}
@@ -557,8 +585,13 @@ function updateCalibHint(){
   }
 }
 
+let autoPreview=null; // {z_top, z_low, high, low, mid, z_mid, detected_high, detected_low}
 /* Compute active 4 bed corners interpolated by live z_mm (or active calibration plane). */
-function getActiveQuad(){
+function getActiveQuad(zOverride){
+  if(autoPreview){
+    if(alignPlane==="low"&&autoPreview.low)return cloneCorners(autoPreview.low);
+    if(autoPreview.high)return cloneCorners(autoPreview.high);
+  }
   if(alignMode){
     if(alignPlane==="low"){
       if(BED_CALIB.low)return cloneCorners(BED_CALIB.low);
@@ -566,10 +599,10 @@ function getActiveQuad(){
     }
     return cloneCorners(BED_CALIB.high);
   }
-  const z=liveZ!=null&&Number.isFinite(liveZ)?liveZ:0;
+  const z=(typeof zOverride==="number"&&Number.isFinite(zOverride))?zOverride:(liveZ!=null&&Number.isFinite(liveZ)?liveZ:0);
   if(BED_CALIB.low){
     const span=BED_CALIB.z_low-BED_CALIB.z_top;
-    const t=Math.abs(span)>0.5?clamp((z-BED_CALIB.z_top)/span,0,1.5):0;
+    const t=Math.abs(span)>0.5?clamp((z-BED_CALIB.z_top)/span,-0.25,1.5):0;
     return BED_CALIB.high.map((hi,i)=>{
       const lo=BED_CALIB.low[i];
       return[hi[0]+(lo[0]-hi[0])*t,hi[1]+(lo[1]-hi[1])*t];
@@ -624,7 +657,16 @@ async function refreshPrintOverlays(force){
 }
 
 let GC_FILE="",GC_SEGS=null,GC_LOADING=false,bedDirtyRaf=0;
-let ws=null,wsActive=false,wsBackoff=1500,wsTimer=0,wsLastAt=0;
+let ws=null,wsActive=false,wsBackoff=1500,wsTimer=0,wsLastAt=0,wsCurLayer=null,wsTotLayer=null,liveGcodeZ=null,zBedOffset=0;
+function updateBedZOffset(){
+  if(typeof liveZ==="number"&&Number.isFinite(liveZ)&&typeof liveGcodeZ==="number"&&Number.isFinite(liveGcodeZ)){
+    const d=liveZ-liveGcodeZ;
+    if(d>=-10&&d<=15)zBedOffset=d;
+  }else if(wsCurLayer===1&&typeof liveZ==="number"&&Number.isFinite(liveZ)){
+    const flh=(OV_DATA&&OV_DATA.first_layer_height>0)?OV_DATA.first_layer_height:0.2;
+    if(liveZ>=0&&liveZ<=15)zBedOffset=liveZ-flh;
+  }
+}
 
 function scheduleBedRender(){
   if(bedDirtyRaf)return;
@@ -710,6 +752,15 @@ async function loadGcodeSilhouette(filename){
 
 function wsApplyStatus(st){
   if(!st||typeof st!=="object")return;
+  if(st.gcode_move&&Array.isArray(st.gcode_move.gcode_position)){
+    const gp=st.gcode_move.gcode_position;
+    if(typeof gp[2]==="number"&&Number.isFinite(gp[2])){
+      const gchanged=liveGcodeZ===null||Math.abs(gp[2]-liveGcodeZ)>0.05;
+      liveGcodeZ=gp[2];
+      updateBedZOffset();
+      if(gchanged&&OV.model_ghost)scheduleBedRender();
+    }
+  }
   if(st.toolhead&&Array.isArray(st.toolhead.position)){
     const p=st.toolhead.position;
     if(typeof p[0]==="number"&&Number.isFinite(p[0]))liveX=p[0];
@@ -717,14 +768,23 @@ function wsApplyStatus(st){
     if(typeof p[2]==="number"&&Number.isFinite(p[2])){
       const changed=liveZ===null||Math.abs(p[2]-liveZ)>0.05;
       liveZ=p[2];
+      updateBedZOffset();
       if(changed&&(OV.bed_mesh_ghost||OV.safe_zones||OV.model_ghost||alignMode))scheduleBedRender();
     }
   }
-  if(st.print_stats&&typeof st.print_stats.filename==="string"){
-    const fn=st.print_stats.filename;
-    if(fn&&fn!==lastOvFile){
-      if(OV.bed_mesh_ghost||OV.model_ghost)refreshPrintOverlays(true);
-      if(OV.model_ghost)loadGcodeSilhouette(fn);
+  if(st.print_stats){
+    const pinfo=st.print_stats.info;
+    if(pinfo&&typeof pinfo==="object"){
+      if(pinfo.current_layer!=null&&Number.isFinite(+pinfo.current_layer))wsCurLayer=Math.round(+pinfo.current_layer);
+      if(pinfo.total_layer!=null&&Number.isFinite(+pinfo.total_layer))wsTotLayer=Math.round(+pinfo.total_layer);
+    }
+    if(typeof st.print_stats.filename==="string"){
+      const fn=st.print_stats.filename;
+      if(fn&&fn!==lastOvFile){
+        wsCurLayer=null;wsTotLayer=null;
+        if(OV.bed_mesh_ghost||OV.model_ghost)refreshPrintOverlays(true);
+        if(OV.model_ghost)loadGcodeSilhouette(fn);
+      }
     }
   }
 }
@@ -747,7 +807,7 @@ function wsConnect(){
       sock.send(JSON.stringify({
         jsonrpc:"2.0",
         method:"printer.objects.subscribe",
-        params:{objects:{toolhead:["position"],print_stats:["state","filename","info"],display_status:["progress"]}},
+        params:{objects:{toolhead:["position"],gcode_move:["gcode_position"],print_stats:["state","filename","info"],display_status:["progress"]}},
         id:1
       }));
     };
@@ -776,16 +836,18 @@ function wsConnect(){
 }
 
 function renderBedOverlays(){
-  const bsvg=$("bed_svg"),gm=$("g_mesh"),gopt=$("g_opt"),gmod=$("g_model"),gc=$("g_calib");
+  const bsvg=$("bed_svg"),gm=$("g_mesh"),gopt=$("g_opt"),gmod=$("g_model"),gc=$("g_calib"),gap=$("g_auto_pts");
   const showMesh=!!OV.bed_mesh_ghost||alignMode;
   const showOpt=!!OV.safe_zones;
   const showModel=!!OV.model_ghost;
+  const showAutoPts=alignMode&&!!(autoRawResult||(autoPreview&&autoPreview.tracePts));
   const anyBed=showMesh||showOpt||showModel||alignMode;
   setSvgShow(bsvg,anyBed);
   bsvg.classList.toggle("aligning",alignMode);
   setSvgShow(gm,showMesh);
   setSvgShow(gopt,showOpt);
   setSvgShow(gmod,showModel);
+  setSvgShow(gap,showAutoPts);
   setSvgShow(gc,alignMode);
 
   const zTxt=liveZ!=null?`Z: ${liveZ.toFixed(1)} mm`:"Z: --";
@@ -872,16 +934,23 @@ function renderBedOverlays(){
     gopt.append(lbl);
   }
 
-  // Finished-Model Ghost: real exclude_object polygon + object_height, or centered prism fallback
+  // Finished-Model Ghost: anchored to real machine-space bed plane (zBedOffset + user Ghost Z offset)
   if(showModel){
     gmod.textContent="";
+    const gOff=Number.isFinite(+BED_CALIB.ghost_z_off)?+BED_CALIB.ghost_z_off:0;
+    const anchorZ=zBedOffset+gOff;
+    const Hm=solveHomography(getActiveQuad(anchorZ))||H;
+    const lh=(OV_DATA&&OV_DATA.layer_height>0)?OV_DATA.layer_height:0;
+    const flh=(OV_DATA&&OV_DATA.first_layer_height>0)?OV_DATA.first_layer_height:lh;
+    const layerSplitZ=(wsCurLayer!=null&&wsCurLayer>0&&lh>0)?(flh+Math.max(0,wsCurLayer-1)*lh):null;
     if(GC_SEGS&&GC_SEGS.length>0){
-      const curZ=liveZ!=null&&Number.isFinite(liveZ)?liveZ:0;
+      const partZ=(liveGcodeZ!=null&&Number.isFinite(liveGcodeZ))?liveGcodeZ:((liveZ!=null&&Number.isFinite(liveZ))?Math.max(0,liveZ-zBedOffset):0);
+      const curZ=layerSplitZ!=null?Math.min(partZ,layerSplitZ+lh):partZ;
       let dDone="",dTodo="";
       for(let i=0;i<GC_SEGS.length;i++){
         const s=GC_SEGS[i];
-        const p0=projectUvH(H,s[0]/256,s[1]/256,s[2]);
-        const p1=projectUvH(H,s[3]/256,s[4]/256,s[5]);
+        const p0=projectUvH(Hm,s[0]/256,s[1]/256,s[2]);
+        const p1=projectUvH(Hm,s[3]/256,s[4]/256,s[5]);
         const cmd=`M${p0[0].toFixed(1)},${p0[1].toFixed(1)}L${p1[0].toFixed(1)},${p1[1].toFixed(1)}`;
         if((s[2]+s[5])*0.5<=curZ+0.05)dDone+=cmd;
         else dTodo+=cmd;
@@ -893,8 +962,8 @@ function renderBedOverlays(){
       const objH=(OV_DATA&&typeof OV_DATA.object_height==="number"&&OV_DATA.object_height>0.5)?OV_DATA.object_height:40;
       for(const obj of objs){
         const poly=obj.polygon;
-        const base=poly.map(p=>projectUvH(H,Number(p[0])/256,Number(p[1])/256,0));
-        const top=poly.map(p=>projectUvH(H,Number(p[0])/256,Number(p[1])/256,objH));
+        const base=poly.map(p=>projectUvH(Hm,Number(p[0])/256,Number(p[1])/256,0));
+        const top=poly.map(p=>projectUvH(Hm,Number(p[0])/256,Number(p[1])/256,objH));
         // Translucent purple vertical walls
         for(let i=0;i<poly.length;i++){
           const j=(i+1)%poly.length;
@@ -926,8 +995,8 @@ function renderBedOverlays(){
       }
     }else{
       const u0=0.34,u1=0.66,v0=0.34,v1=0.66,h=40;
-      const b=[projectUvH(H,u0,v0,0),projectUvH(H,u1,v0,0),projectUvH(H,u1,v1,0),projectUvH(H,u0,v1,0)];
-      const tp=[projectUvH(H,u0,v0,h),projectUvH(H,u1,v0,h),projectUvH(H,u1,v1,h),projectUvH(H,u0,v1,h)];
+      const b=[projectUvH(Hm,u0,v0,0),projectUvH(Hm,u1,v0,0),projectUvH(Hm,u1,v1,0),projectUvH(Hm,u0,v1,0)];
+      const tp=[projectUvH(Hm,u0,v0,h),projectUvH(Hm,u1,v0,h),projectUvH(Hm,u1,v1,h),projectUvH(Hm,u0,v1,h)];
       gmod.append(svgEl("polygon",{
         points:b.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
         fill:"#a78bfa22",stroke:"#a78bfa","stroke-opacity":".9","stroke-width":"2.6","stroke-dasharray":"12 8"
@@ -942,34 +1011,86 @@ function renderBedOverlays(){
     }
   }
 
-  // Interactive corner handles during Align Bed mode (4 on High Z, 3 + auto FL on Low Z)
+  // Fixed screen-pixel scale helper (compensates for both container aspect ratio & camera zoom)
+  const vw=Math.max(1,(typeof cview!=="undefined"&&cview&&cview.clientWidth)||bsvg.clientWidth||640);
+  const vh=Math.max(1,(typeof cview!=="undefined"&&cview&&cview.clientHeight)||bsvg.clientHeight||360);
+  const zScale=(typeof cz==="number"&&cz>0)?cz:1;
+  const ux=1000/(vw*zScale);
+  const uy=1000/(vh*zScale);
+
+  // Raw sweep / edge-trace marker dots on preview
+  if(gap){
+    gap.textContent="";
+    if(showAutoPts){
+      const drawDot=(nx,ny,color,lbl)=>{
+        const px=nx*1000,py=ny*1000;
+        const dg=svgEl("g",{transform:`translate(${px.toFixed(2)},${py.toFixed(2)}) scale(${ux.toFixed(4)},${uy.toFixed(4)})`});
+        dg.append(svgEl("circle",{cx:"0",cy:"0",r:"4.5",fill:"none",stroke:color,"stroke-width":"1.4"}));
+        dg.append(svgEl("line",{x1:"-8",y1:"0",x2:"-2.5",y2:"0",stroke:color,"stroke-width":"1.2"}));
+        dg.append(svgEl("line",{x1:"2.5",y1:"0",x2:"8",y2:"0",stroke:color,"stroke-width":"1.2"}));
+        dg.append(svgEl("line",{x1:"0",y1:"-8",x2:"0",y2:"-2.5",stroke:color,"stroke-width":"1.2"}));
+        dg.append(svgEl("line",{x1:"0",y1:"2.5",x2:"0",y2:"8",stroke:color,"stroke-width":"1.2"}));
+        if(lbl){
+          const lt=svgEl("text",{x:"9",y:"-5",fill:color,"font-size":"9.5","font-weight":"700","font-family":"ui-monospace,monospace",style:"paint-order:stroke;stroke:#000c;stroke-width:2.5px"});
+          lt.textContent=lbl;
+          dg.append(lt);
+        }
+        gap.append(dg);
+      };
+      if(autoRawResult&&Array.isArray(autoRawResult.hiPts)){
+        const yOff=autoTipOffset||0;
+        for(const p of autoRawResult.hiPts)drawDot(p.px,p.py+yOff,"#22d3ee",p.label);
+      }
+      if(autoRawResult&&Array.isArray(autoRawResult.loPts)){
+        const yOff=autoTipOffset||0;
+        for(const p of autoRawResult.loPts)drawDot(p.px,p.py+yOff,"#fbbf24","L·"+p.label);
+      }
+      if(autoPreview&&Array.isArray(autoPreview.tracePts)){
+        for(const p of autoPreview.tracePts)drawDot(p.x,p.y,p.plane==="low"?"#fbbf24":"#38bdf8","");
+      }
+    }
+  }
+
+  // Interactive precision corner handles during Align Bed mode (fixed screen-pixel size at any zoom)
   if(alignMode){
     gc.textContent="";
     updateCalibHint();
+    const isInvalidPreview=!!(autoPreview&&autoValidationError);
     for(let i=0;i<4;i++){
       const x=quad[i][0]*1000,y=quad[i][1]*1000;
       const isAutoFL=(alignPlane==="low"&&i===3);
       const offScreen=(quad[i][0]<0.02||quad[i][0]>0.98||quad[i][1]<0.02||quad[i][1]>0.98);
       if(isAutoFL&&offScreen){
-        const bx=clamp(x,125,875),by=clamp(y,38,960);
+        const bx=clamp(x,90,910),by=clamp(y,40,960);
         const arrow=quad[i][1]>0.98?"↓":(quad[i][1]<0.02?"↑":(quad[i][0]<0.02?"←":"→"));
-        const bg=svgEl("g",{opacity:".92"});
-        bg.append(svgEl("rect",{x:(bx-118).toFixed(1),y:(by-22).toFixed(1),width:"236",height:"34",rx:"8",fill:"#000000c8",stroke:"#ff7a1a","stroke-width":"2","stroke-dasharray":"6 4"}));
-        const bt=svgEl("text",{x:bx.toFixed(1),y:(by+2).toFixed(1),fill:"#ffbd82","font-size":"19","font-weight":"700","text-anchor":"middle","font-family":"ui-monospace,monospace"});
+        const bg=svgEl("g",{opacity:".94",transform:`translate(${bx.toFixed(2)},${by.toFixed(2)}) scale(${ux.toFixed(4)},${uy.toFixed(4)})`});
+        bg.append(svgEl("rect",{x:"-74",y:"-11",width:"148",height:"22",rx:"6",fill:"#000000cc",stroke:"#ff7a1a","stroke-width":"1.2","stroke-dasharray":"4 3"}));
+        const bt=svgEl("text",{x:"0",y:"3.5",fill:"#ffbd82","font-size":"10","font-weight":"700","text-anchor":"middle","font-family":"ui-monospace,monospace"});
         bt.textContent=`${arrow} FL auto (off-screen)`;
         bg.append(bt);
         gc.append(bg);
         continue;
       }
-      const g=svgEl("g",{class:isAutoFL?"":"c-handle","data-idx":i});
+      const g=svgEl("g",{class:isAutoFL?"":"c-handle","data-idx":i,transform:`translate(${x.toFixed(2)},${y.toFixed(2)}) scale(${ux.toFixed(4)},${uy.toFixed(4)})`});
       if(isAutoFL){
-        g.append(svgEl("circle",{cx:x.toFixed(1),cy:y.toFixed(1),r:"22",fill:"#ff7a1a22",stroke:"#ffbd82","stroke-width":"3","stroke-dasharray":"7 5"}));
-        const tx=svgEl("text",{x:(x+28).toFixed(1),y:(y+7).toFixed(1),fill:"#ffbd82","font-size":"22","font-weight":"700","font-family":"ui-monospace,monospace"});
+        g.append(svgEl("circle",{cx:"0",cy:"0",r:"8.5",fill:"none",stroke:"#ffbd82","stroke-width":"1.3","stroke-dasharray":"3 2.5"}));
+        g.append(svgEl("circle",{cx:"0",cy:"0",r:"1.3",fill:"#ffbd82"}));
+        const tx=svgEl("text",{x:"11",y:"3.5",fill:"#ffbd82","font-size":"10","font-weight":"700","font-family":"ui-monospace,monospace",style:"paint-order:stroke;stroke:#000c;stroke-width:2.5px"});
         tx.textContent="FL (auto)";
         g.append(tx);
       }else{
-        g.append(svgEl("circle",{cx:x.toFixed(1),cy:y.toFixed(1),r:"26",fill:"#ff7a1a55",stroke:"#fff","stroke-width":"4"}));
-        const tx=svgEl("text",{x:(x+32).toFixed(1),y:(y+8).toFixed(1),fill:"#fff","font-size":"28","font-weight":"700","font-family":"ui-monospace,monospace"});
+        const ringCol=isInvalidPreview?"#f87171":"#ffffff";
+        const accCol=isInvalidPreview?"#ef4444":"#ff7a1a";
+        // Larger invisible hit target for easy mouse/touch drag
+        g.append(svgEl("circle",{cx:"0",cy:"0",r:"16",fill:"transparent"}));
+        // Thin faint outer ring with transparent center so corner pixel stays visible
+        g.append(svgEl("circle",{cx:"0",cy:"0",r:"9",fill:"none",stroke:ringCol,"stroke-opacity":".75","stroke-width":"1.2"}));
+        // Precision crosshair with clear center gap
+        g.append(svgEl("line",{x1:"-14",y1:"0",x2:"-3.5",y2:"0",stroke:accCol,"stroke-width":"1.35"}));
+        g.append(svgEl("line",{x1:"3.5",y1:"0",x2:"14",y2:"0",stroke:accCol,"stroke-width":"1.35"}));
+        g.append(svgEl("line",{x1:"0",y1:"-14",x2:"0",y2:"-3.5",stroke:accCol,"stroke-width":"1.35"}));
+        g.append(svgEl("line",{x1:"0",y1:"3.5",x2:"0",y2:"14",stroke:accCol,"stroke-width":"1.35"}));
+        const tx=svgEl("text",{x:"12",y:"-6",fill:ringCol,"font-size":"10.5","font-weight":"700","font-family":"ui-monospace,monospace",style:"paint-order:stroke;stroke:#000c;stroke-width:2.6px"});
         tx.textContent=CORNER_LABELS[i];
         g.append(tx);
         g.addEventListener("pointerdown",ev=>{
@@ -1020,6 +1141,18 @@ $("cb_align").onchange=e=>{
   if(alignMode)refreshTelemetry();
 };
 updateRotBtn();
+if($("c_ghost_z")){
+  const gzv=Number.isFinite(+BED_CALIB.ghost_z_off)?+BED_CALIB.ghost_z_off:0;
+  $("c_ghost_z").value=String(gzv);
+  if($("c_ghost_z_v"))$("c_ghost_z_v").textContent=gzv.toFixed(1);
+  $("c_ghost_z").oninput=e=>{
+    const v=clamp(parseFloat(e.target.value)||0,-5,5);
+    BED_CALIB.ghost_z_off=v;
+    if($("c_ghost_z_v"))$("c_ghost_z_v").textContent=v.toFixed(1);
+    saveBedCalib();
+    renderBedOverlays();
+  };
+}
 if($("c_rot"))$("c_rot").onclick=()=>{
   const steps=[270,0,90,180];
   const cur=bedRot();
@@ -1043,10 +1176,587 @@ $("c_save_plane").onclick=()=>{
   renderBedOverlays();
 };
 $("c_reset").onclick=()=>{
+  autoPreview=null;autoRawResult=null;autoValidationError=null;
+  if($("c_auto_save"))$("c_auto_save").disabled=false;
+  const pr=$("c_auto_prev_row");if(pr)pr.hidden=true;
+  const ab=$("c_auto_box");if(ab)ab.hidden=true;
   BED_CALIB={z_top:0,z_low:100,high:cloneCorners(DEFAULT_CALIB.high),low:null};
   saveBedCalib();
   renderBedOverlays();
   toast("Reset bed corners to C5 Pro left-wall defaults");
+};
+
+// ---------------- v0.5.1 Auto-Calibrate Bed (bottom-edge tracking + sanity check + Trace Plate) ----------------
+const AUTO_Z_HIGH=5,AUTO_Z_MID=50,AUTO_Z_LOW=100;
+const AUTO_PARK_XY=[235,235]; // Safe back-right park away from main plate view
+const AUTO_ROI_TOP=0.35; // Ignore upper gantry/rails/umbilical above y = 0.35 * H
+const AUTO_MAX_JUMP=0.25; // Reject quad jumps > 25% of frame height vs saved calibration
+/* Safe interior XY sweep points (avoids purge/dock X:190-256,Y:205-256 & outer wall collisions).
+   Ordered [BL, BR, FR, FL] in C5 Pro left-wall view (Axis: 270°). */
+const AUTO_PTS_HIGH=[
+  {label:"BL",x:35,y:215},
+  {label:"BR",x:175,y:195},
+  {label:"FR",x:210,y:45},
+  {label:"FL",x:45,y:45}
+];
+const AUTO_PTS_LOW=[
+  {label:"BL",x:35,y:215},
+  {label:"BR",x:175,y:195},
+  {label:"FR",x:210,y:45}
+];
+let autoRunning=false,autoAbort=false,autoTipOffset=0,autoRawResult=null,autoValidationError=null;
+
+function mrBase(){return `http://${location.hostname}:7125`}
+async function mrFetch(path,opts){
+  const res=await fetch(mrBase()+path,opts||{cache:"no-store"});
+  if(!res.ok)throw new Error(`Moonraker HTTP ${res.status}`);
+  return await res.json();
+}
+async function mrGcode(script){
+  const res=await fetch(mrBase()+"/printer/gcode/script",{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({script})
+  });
+  if(!res.ok){
+    let msg=`G-code HTTP ${res.status}`;
+    try{const j=await res.json();if(j&&j.error&&j.error.message)msg=j.error.message}catch(e){}
+    throw new Error(msg);
+  }
+  return await res.json();
+}
+async function autoSafetyCheck(){
+  let q;
+  try{
+    q=await mrFetch("/printer/objects/query?print_stats&toolhead");
+  }catch(e){
+    throw new Error("Moonraker unreachable (:7125) — cannot run Auto-Calibrate");
+  }
+  const st=(q&&q.result&&q.result.status)||{};
+  const ps=st.print_stats||{},th=st.toolhead||{};
+  const pstate=String(ps.state||"").toLowerCase();
+  if(pstate==="printing"||pstate==="paused"){
+    throw new Error(`Refusing to jog: printer is currently ${pstate}`);
+  }
+  const homed=String(th.homed_axes||"").toLowerCase();
+  if(!homed.includes("x")||!homed.includes("y")||!homed.includes("z")){
+    throw new Error(`Axes not homed (${homed||"none"}). Run G28 first.`);
+  }
+  return st;
+}
+function sleep(ms){return new Promise(r=>setTimeout(r,ms))}
+async function grabDiffFrame(w,h){
+  const r=await fetch("/frame?t="+Date.now(),{cache:"no-store"});
+  if(!r.ok)throw new Error("Camera /frame HTTP "+r.status);
+  const im=await createImageBitmap(await r.blob());
+  const cv=document.createElement("canvas");
+  cv.width=w;cv.height=h;
+  const ctx=cv.getContext("2d",{willReadFrequently:true});
+  ctx.drawImage(im,0,0,w,h);
+  im.close();
+  return ctx.getImageData(0,0,w,h).data;
+}
+async function grabAveragedFrame(w,h,n){
+  const count=Math.max(1,n||2);
+  const acc=new Float32Array(w*h*3);
+  for(let k=0;k<count;k++){
+    if(k>0)await sleep(140);
+    const d=await grabDiffFrame(w,h);
+    for(let i=0,j=0;i<d.length;i+=4,j+=3){
+      acc[j]+=d[i];acc[j+1]+=d[i+1];acc[j+2]+=d[i+2];
+    }
+  }
+  const out=new Uint8Array(w*h*3);
+  for(let j=0;j<acc.length;j++)out[j]=Math.round(acc[j]/count);
+  return out;
+}
+/* Bed-ROI RGB Manhattan frame-differencing + bottom-edge nozzle-lip extraction.
+   1) Ignores upper gantry/rails above y = 0.35 * H.
+   2) Takes 95th-98th percentile Y of the moving shroud blob, and median X of pixels
+      within ~6 px of that bottom edge (never the tall shroud centroid). */
+function detectToolheadBlob(base,after,w,h){
+  const n=w*h;
+  const yStart=Math.floor(AUTO_ROI_TOP*h);
+  const diff=new Uint16Array(n);
+  let sum=0,cnt=0;
+  for(let y=yStart;y<h;y++){
+    const row=y*w;
+    for(let x=0;x<w;x++){
+      const p=row+x,j=p*3;
+      const d=Math.abs(after[j]-base[j])+Math.abs(after[j+1]-base[j+1])+Math.abs(after[j+2]-base[j+2]);
+      diff[p]=d;sum+=d;cnt++;
+    }
+  }
+  const mean=cnt?sum/cnt:0;
+  const thr=Math.max(42,Math.min(130,mean*2.8));
+  const mask=new Uint8Array(n);
+  for(let p=yStart*w;p<n;p++)if(diff[p]>=thr)mask[p]=1;
+
+  const vis=new Uint8Array(n);
+  let best=null;
+  const q=new Int32Array(n);
+  const bandPx=Math.max(3,Math.min(6,Math.round(6*h/90)));
+  for(let p=yStart*w;p<n;p++){
+    if(!mask[p]||vis[p])continue;
+    let qh=0,qt=0;
+    q[qt++]=p;vis[p]=1;
+    let area=0,wsum=0,minX=w,maxX=0,minY=h,maxY=0;
+    const blobXs=[],blobYs=[];
+    while(qh<qt){
+      const cur=q[qh++];
+      const cx=cur%w,cy=(cur-cx)/w;
+      const wt=diff[cur];
+      area++;wsum+=wt;
+      blobXs.push(cx);blobYs.push(cy);
+      if(cx<minX)minX=cx;if(cx>maxX)maxX=cx;
+      if(cy<minY)minY=cy;if(cy>maxY)maxY=cy;
+      if(cx>0&&mask[cur-1]&&!vis[cur-1]){vis[cur-1]=1;q[qt++]=cur-1}
+      if(cx<w-1&&mask[cur+1]&&!vis[cur+1]){vis[cur+1]=1;q[qt++]=cur+1}
+      if(cy>yStart&&mask[cur-w]&&!vis[cur-w]){vis[cur-w]=1;q[qt++]=cur-w}
+      if(cy<h-1&&mask[cur+w]&&!vis[cur+w]){vis[cur+w]=1;q[qt++]=cur+w}
+    }
+    if(area>=20&&(!best||wsum>best.wsum)){
+      const ysSorted=blobYs.slice().sort((a,b)=>a-b);
+      const i95=Math.min(ysSorted.length-1,Math.floor(ysSorted.length*0.95));
+      const i98=Math.min(ysSorted.length-1,Math.floor(ysSorted.length*0.98));
+      let ySum=0,yCnt=0;
+      for(let k=i95;k<=i98;k++){ySum+=ysSorted[k];yCnt++}
+      const tipYpx=yCnt?ySum/yCnt:maxY;
+      const edgeXs=[];
+      for(let k=0;k<blobYs.length;k++){
+        if(blobYs[k]>=tipYpx-bandPx&&blobYs[k]<=tipYpx+2)edgeXs.push(blobXs[k]);
+      }
+      if(!edgeXs.length){
+        for(let k=0;k<blobXs.length;k++)if(blobYs[k]>=minY+(maxY-minY)*0.8)edgeXs.push(blobXs[k]);
+      }
+      edgeXs.sort((a,b)=>a-b);
+      const mid=Math.floor(edgeXs.length/2);
+      const medXpx=edgeXs.length%2?edgeXs[mid]:(edgeXs[mid-1]+edgeXs[mid])*0.5;
+      best={
+        cx:medXpx/w,
+        cy:tipYpx/h,
+        tipY:tipYpx/h,
+        area,wsum,
+        minX:minX/w,maxX:maxX/w,minY:minY/h,maxY:maxY/h
+      };
+    }
+  }
+  return best;
+}
+/* Quad sanity validator: convexity, non-zero area, sane bounds, and max jump vs saved calibration. */
+function quadArea(q){
+  let a=0;
+  for(let i=0;i<4;i++){
+    const p=q[i],r=q[(i+1)%4];
+    a+=p[0]*r[1]-r[0]*p[1];
+  }
+  return Math.abs(a)*0.5;
+}
+function validateQuad(q,refQ,planeLabel){
+  if(!Array.isArray(q)||q.length!==4)return `${planeLabel}: invalid quad structure`;
+  for(let i=0;i<4;i++){
+    const p=q[i];
+    if(!p||!Number.isFinite(p[0])||!Number.isFinite(p[1])){
+      return `${planeLabel}: non-finite corner ${CORNER_LABELS[i]}`;
+    }
+    const isFL=(i===3);
+    const xLo=isFL?-0.45:-0.30,xHi=isFL?1.45:1.30;
+    const yLo=-0.25,yHi=isFL?1.65:1.35;
+    if(p[0]<xLo||p[0]>xHi||p[1]<yLo||p[1]>yHi){
+      return `${planeLabel}: ${CORNER_LABELS[i]} out of sane bounds (${(p[0]*100).toFixed(0)}%, ${(p[1]*100).toFixed(0)}%)`;
+    }
+  }
+  let sign=0;
+  for(let i=0;i<4;i++){
+    const a=q[i],b=q[(i+1)%4],c=q[(i+2)%4];
+    const cross=(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]);
+    if(Math.abs(cross)<1e-4)return `${planeLabel}: degenerate/collinear corner near ${CORNER_LABELS[(i+1)%4]}`;
+    const s=cross>0?1:-1;
+    if(sign===0)sign=s;
+    else if(s!==sign)return `${planeLabel}: non-convex / twisted quad`;
+  }
+  const area=quadArea(q);
+  if(area<0.04)return `${planeLabel}: quad area too small (${(area*100).toFixed(1)}%)`;
+  if(area>1.60)return `${planeLabel}: quad area blown out (${(area*100).toFixed(0)}%)`;
+  if(Array.isArray(refQ)&&refQ.length===4){
+    for(let i=0;i<4;i++){
+      if(!refQ[i]||!Number.isFinite(refQ[i][1]))continue;
+      const dy=Math.abs(q[i][1]-refQ[i][1]);
+      if(dy>AUTO_MAX_JUMP){
+        return `${planeLabel}: ${CORNER_LABELS[i]} jumped ${(dy*100).toFixed(0)}% of frame height (limit ${(AUTO_MAX_JUMP*100).toFixed(0)}%)`;
+      }
+    }
+  }
+  return null;
+}
+function updateAutoValidationUI(){
+  const saveBtn=$("c_auto_save");
+  if(saveBtn)saveBtn.disabled=!!autoValidationError;
+  if(autoValidationError){
+    setAutoStatus(`Rejected: ${autoValidationError}`,true);
+  }
+}
+/* Solve general 8x8 projective homography H: (u_i,v_i) -> (px_i,py_i) from 4 arbitrary points. */
+function solveHomographyPts(uvs,xys){
+  const A=[],b=[];
+  for(let i=0;i<4;i++){
+    const u=uvs[i][0],v=uvs[i][1],x=xys[i][0],y=xys[i][1];
+    A.push([u,v,1,0,0,0,-u*x,-v*x]);b.push(x);
+    A.push([0,0,0,u,v,1,-u*y,-v*y]);b.push(y);
+  }
+  const n=8;
+  for(let col=0;col<n;col++){
+    let piv=col;
+    for(let r=col+1;r<n;r++)if(Math.abs(A[r][col])>Math.abs(A[piv][col]))piv=r;
+    if(Math.abs(A[piv][col])<1e-10)return null;
+    if(piv!==col){let t=A[col];A[col]=A[piv];A[piv]=t;t=b[col];b[col]=b[piv];b[piv]=t}
+    const d=A[col][col];
+    for(let c=col;c<n;c++)A[col][c]/=d;
+    b[col]/=d;
+    for(let r=0;r<n;r++){
+      if(r===col)continue;
+      const f=A[r][col];
+      for(let c=col;c<n;c++)A[r][c]-=f*A[col][c];
+      b[r]-=f*b[col];
+    }
+  }
+  return b;
+}
+/* Extrapolate full [BL, BR, FR, FL] bed corners from 4 interior (x,y)->(px,py) detections. */
+function fitQuadFrom4Pts(pts,yOff){
+  const uvs=pts.map(p=>[p.x/256,p.y/256]);
+  const xys=pts.map(p=>[p.px,p.py+yOff]);
+  const H=solveHomographyPts(uvs,xys);
+  if(!H)return null;
+  const src=BED_ROT_SRC[bedRot()];
+  return src.map(([u,v])=>{
+    const w=H[6]*u+H[7]*v+1;
+    if(Math.abs(w)<1e-6)return null;
+    return[clamp((H[0]*u+H[1]*v+H[2])/w,-0.8,1.8),clamp((H[3]*u+H[4]*v+H[5])/w,-0.8,2.2)];
+  });
+}
+/* Affine 3-point fit -> BL, BR, FR, then project off-screen FL using v0.4.8 projectAutoFL(). */
+function fitLowQuadFrom3Pts(highQuad,pts,yOff){
+  const u=pts.map(p=>p.x/256),v=pts.map(p=>p.y/256);
+  const det=u[0]*(v[1]-v[2])-v[0]*(u[1]-u[2])+(u[1]*v[2]-u[2]*v[1]);
+  if(Math.abs(det)<1e-6)return null;
+  const solve3=vals=>{
+    const a=(vals[0]*(v[1]-v[2])-v[0]*(vals[1]-vals[2])+(vals[1]*v[2]-vals[2]*v[1]))/det;
+    const b=(u[0]*(vals[1]-vals[2])-vals[0]*(u[1]-u[2])+(u[1]*vals[2]-u[2]*vals[1]))/det;
+    const c=(u[0]*(v[1]*vals[2]-v[2]*vals[1])-v[0]*(u[1]*vals[2]-u[2]*vals[1])+vals[0]*(u[1]*v[2]-u[2]*v[1]))/det;
+    return[a,b,c];
+  };
+  const pxCoef=solve3(pts.map(p=>p.px));
+  const pyCoef=solve3(pts.map(p=>p.py+yOff));
+  const src=BED_ROT_SRC[bedRot()];
+  const mapUv=([uu,vv])=>[
+    clamp(pxCoef[0]*uu+pxCoef[1]*vv+pxCoef[2],-0.8,1.8),
+    clamp(pyCoef[0]*uu+pyCoef[1]*vv+pyCoef[2],-0.8,2.2)
+  ];
+  const bl=mapUv(src[0]),br=mapUv(src[1]),fr=mapUv(src[2]);
+  const fl=projectAutoFL(highQuad,bl,br,fr);
+  return[bl,br,fr,fl];
+}
+function recomputeAutoPreview(){
+  if(!autoRawResult)return;
+  const yOff=autoTipOffset;
+  const hiQ=fitQuadFrom4Pts(autoRawResult.hiPts,yOff);
+  if(!hiQ||hiQ.some(p=>!p)){
+    autoValidationError="Could not solve valid High Z homography";
+    updateAutoValidationUI();
+    return;
+  }
+  let loQ=null;
+  if(autoRawResult.loPts&&autoRawResult.loPts.length>=4){
+    const q4=fitQuadFrom4Pts(autoRawResult.loPts.slice(0,4),yOff);
+    if(q4&&q4.every(p=>p))loQ=q4;
+  }
+  if(!loQ&&autoRawResult.loPts&&autoRawResult.loPts.length>=3){
+    loQ=fitLowQuadFrom3Pts(hiQ,autoRawResult.loPts.slice(0,3),yOff);
+  }
+  const errHi=validateQuad(hiQ,BED_CALIB.high,"High Z");
+  const errLo=loQ?validateQuad(loQ,BED_CALIB.low,"Low Z"):"Low Z: could not fit quad";
+  autoValidationError=errHi||errLo||null;
+  autoPreview={
+    z_top:AUTO_Z_HIGH,
+    z_low:AUTO_Z_LOW,
+    high:hiQ,
+    low:loQ
+  };
+  updateAutoValidationUI();
+  if(!autoValidationError){
+    setAutoStatus("Preview ready — check dots & click Save Auto");
+  }
+  renderBedOverlays();
+}
+function setAutoStatus(msg,isErr){
+  const el=$("c_auto_st");
+  if(!el)return;
+  el.textContent=msg;
+  el.style.color=isErr?"var(--bad)":"var(--txt)";
+}
+async function sweepPlane(zMm,pts,label,w,h){
+  setAutoStatus(`${label}: parking at Z=${zMm} mm...`);
+  await mrGcode(`G90\nG1 Z${zMm} F900\nG1 X${AUTO_PARK_XY[0]} Y${AUTO_PARK_XY[1]} F6000\nM400`);
+  await sleep(650);
+  if(autoAbort)throw new Error("Cancelled");
+  const base=await grabAveragedFrame(w,h,2);
+  const detected=[];
+  for(let i=0;i<pts.length;i++){
+    if(autoAbort)throw new Error("Cancelled");
+    const pt=pts[i];
+    setAutoStatus(`${label} ${i+1}/${pts.length}: (${pt.x}, ${pt.y}) mm`);
+    await mrGcode(`G90\nG1 X${pt.x} Y${pt.y} Z${zMm} F6000\nM400`);
+    await sleep(850); // Short settle delay so gantry stops vibrating before frame grab
+    if(autoAbort)throw new Error("Cancelled");
+    const after=await grabAveragedFrame(w,h,2);
+    const blob=detectToolheadBlob(base,after,w,h);
+    if(!blob)throw new Error(`No bed-ROI toolhead diff detected at ${label} ${pt.label} (${pt.x},${pt.y})`);
+    detected.push({label:pt.label,x:pt.x,y:pt.y,px:blob.cx,py:blob.tipY,area:blob.area});
+  }
+  return detected;
+}
+async function runAutoCalibrate(){
+  if(autoRunning)return;
+  autoAbort=false;autoRunning=true;autoRawResult=null;autoPreview=null;autoValidationError=null;
+  const ab=$("c_auto_box"),stBtn=$("c_auto_stop"),goBtn=$("c_auto"),trBtn=$("c_trace"),pr=$("c_auto_prev_row");
+  if(ab)ab.hidden=false;
+  if(pr)pr.hidden=true;
+  if(stBtn)stBtn.hidden=false;
+  if(goBtn)goBtn.disabled=true;
+  if(trBtn)trBtn.disabled=true;
+  try{
+    setAutoStatus("Checking printer safety state...");
+    await autoSafetyCheck();
+    const W=160,H=90;
+    const includeMid=!!($("c_auto_mid")&&$("c_auto_mid").checked);
+    const hiPts=await sweepPlane(AUTO_Z_HIGH,AUTO_PTS_HIGH,"High Z",W,H);
+    let midPts=null;
+    if(includeMid){
+      midPts=await sweepPlane(AUTO_Z_MID,AUTO_PTS_LOW,"Mid Z",W,H);
+    }
+    const loPts=await sweepPlane(AUTO_Z_LOW,AUTO_PTS_LOW,"Low Z",W,H);
+    await mrGcode(`G90\nG1 X${AUTO_PARK_XY[0]} Y${AUTO_PARK_XY[1]} Z${AUTO_Z_HIGH} F6000\nM400`);
+    autoRawResult={hiPts,midPts,loPts};
+    autoTipOffset=0;
+    if($("c_auto_off"))$("c_auto_off").value="0";
+    if($("c_auto_off_v"))$("c_auto_off_v").textContent="0.00";
+    alignPlane="high";
+    $("c_plane_hi").classList.add("on");$("c_plane_lo").classList.remove("on");
+    recomputeAutoPreview();
+    if(!autoPreview||!autoPreview.high||!autoPreview.low){
+      throw new Error(autoValidationError||"Could not fit valid 2-plane homography from detected points");
+    }
+    const meta=$("c_auto_meta");
+    if(meta)meta.textContent=`${hiPts.length}+${loPts.length} pts${midPts?" (mid "+midPts.length+")":""}`;
+    if(pr)pr.hidden=false;
+    if(autoValidationError){
+      toast(`Auto-Calibrate rejected: ${autoValidationError}`,1);
+    }else{
+      toast("Auto-Calibrate preview ready — verify dots & click Save");
+    }
+  }catch(e){
+    autoPreview=null;autoValidationError=null;
+    renderBedOverlays();
+    setAutoStatus(e.message||"Auto-Calibrate failed",true);
+    toast(e.message||"Auto-Calibrate failed",1);
+  }finally{
+    autoRunning=false;
+    if(stBtn)stBtn.hidden=true;
+    if(goBtn)goBtn.disabled=false;
+    if(trBtn)trBtn.disabled=false;
+  }
+}
+/* ---------------- Trace Plate edge-snap (seeded on current saved calibration) ----------------
+   Parks toolhead clear at (235, 235), grabs one High Z and one Low Z frame, and snaps
+   each edge of the existing saved quad along its normal to the strongest local gold-PEI
+   vs dark-chamber gradient transition inside a tight search band (strictly below y=0.35*H). */
+function intersectLines2D(a1,a2,b1,b2){
+  const dax=a2[0]-a1[0],day=a2[1]-a1[1];
+  const dbx=b2[0]-b1[0],dby=b2[1]-b1[1];
+  const den=dax*dby-day*dbx;
+  if(Math.abs(den)<1e-6)return null;
+  const t=((b1[0]-a1[0])*dby-(b1[1]-a1[1])*dbx)/den;
+  return[a1[0]+t*dax,a1[1]+t*day];
+}
+function samplePlateEdgeScore(data,w,h,x,y,nx,ny,step){
+  const x1=Math.round(x+nx*step),y1=Math.round(y+ny*step);
+  const x2=Math.round(x-nx*step),y2=Math.round(y-ny*step);
+  const yMin=Math.floor(AUTO_ROI_TOP*h);
+  if(x1<1||x1>=w-1||y1<yMin||y1>=h-1||x2<1||x2>=w-1||y2<yMin||y2>=h-1)return 0;
+  const i1=(y1*w+x1)*3,i2=(y2*w+x2)*3;
+  const r1=data[i1],g1=data[i1+1],b1=data[i1+2];
+  const r2=data[i2],g2=data[i2+1],b2=data[i2+2];
+  const lum1=0.299*r1+0.587*g1+0.114*b1;
+  const lum2=0.299*r2+0.587*g2+0.114*b2;
+  // Gold PEI warmth contrast + luminance gradient across normal
+  const gold1=(r1+0.6*g1-1.2*b1);
+  const gold2=(r2+0.6*g2-1.2*b2);
+  return Math.abs(lum1-lum2)+0.55*Math.abs(gold1-gold2);
+}
+function snapQuadToPlateEdges(data,w,h,seedQuad,planeName){
+  const bandPx=Math.max(6,Math.round(h*0.06)); // Tight ~6% frame height search band
+  const yMinNorm=AUTO_ROI_TOP+0.01;
+  const snappedLines=[];
+  const tracePts=[];
+  const cx=(seedQuad[0][0]+seedQuad[1][0]+seedQuad[2][0]+seedQuad[3][0])*0.25;
+  const cy=(seedQuad[0][1]+seedQuad[1][1]+seedQuad[2][1]+seedQuad[3][1])*0.25;
+  for(let i=0;i<4;i++){
+    const p0=seedQuad[i],p1=seedQuad[(i+1)%4];
+    const ex=(p1[0]-p0[0])*w,ey=(p1[1]-p0[1])*h;
+    const len=Math.hypot(ex,ey);
+    if(len<8){snappedLines.push([p0,p1]);continue}
+    let nx=-ey/len,ny=ex/len; // Unit normal in pixel space
+    // Keep normal pointing inward toward quad center (just for consistent sign)
+    const mx=(p0[0]+p1[0])*0.5-cx,my=(p0[1]+p1[1])*0.5-cy;
+    if(mx*nx+my*ny>0){nx=-nx;ny=-ny}
+    const samples=15;
+    const offsets=[];
+    for(let s=2;s<=samples-2;s++){
+      const t=s/samples;
+      const sx=(p0[0]+(p1[0]-p0[0])*t)*w;
+      const sy=(p0[1]+(p1[1]-p0[1])*t)*h;
+      if(sx<4||sx>w-5||sy<yMinNorm*h||sy>h-5)continue;
+      let bestOff=0,bestScore=0;
+      for(let off=-bandPx;off<=bandPx;off++){
+        const sc=samplePlateEdgeScore(data,w,h,sx+nx*off,sy+ny*off,nx,ny,2);
+        if(sc>bestScore){bestScore=sc;bestOff=off}
+      }
+      if(bestScore>=18){
+        offsets.push({off:bestOff,score:bestScore,x:(sx+nx*bestOff)/w,y:(sy+ny*bestOff)/h});
+      }
+    }
+    if(offsets.length>=3){
+      offsets.sort((a,b)=>a.off-b.off);
+      const lo=Math.floor(offsets.length*0.25),hi=Math.ceil(offsets.length*0.75);
+      let sum=0,cnt=0;
+      for(let k=lo;k<hi;k++){sum+=offsets[k].off;cnt++}
+      const medOff=cnt?sum/cnt:offsets[Math.floor(offsets.length/2)].off;
+      const dx=(nx*medOff)/w,dy=(ny*medOff)/h;
+      snappedLines.push([[p0[0]+dx,p0[1]+dy],[p1[0]+dx,p1[1]+dy]]);
+      for(const pt of offsets)tracePts.push({x:pt.x,y:pt.y,plane:planeName});
+    }else{
+      snappedLines.push([p0,p1]);
+    }
+  }
+  const out=[];
+  for(let i=0;i<4;i++){
+    const prev=snappedLines[(i+3)%4],cur=snappedLines[i];
+    const inter=intersectLines2D(prev[0],prev[1],cur[0],cur[1]);
+    out.push(inter||seedQuad[i].slice());
+  }
+  return{quad:out,tracePts};
+}
+async function runTracePlate(){
+  if(autoRunning)return;
+  autoAbort=false;autoRunning=true;autoRawResult=null;autoPreview=null;autoValidationError=null;
+  const ab=$("c_auto_box"),stBtn=$("c_auto_stop"),goBtn=$("c_auto"),trBtn=$("c_trace"),pr=$("c_auto_prev_row");
+  if(ab)ab.hidden=false;
+  if(pr)pr.hidden=true;
+  if(stBtn)stBtn.hidden=false;
+  if(goBtn)goBtn.disabled=true;
+  if(trBtn)trBtn.disabled=true;
+  try{
+    setAutoStatus("Checking printer safety state...");
+    await autoSafetyCheck();
+    const W=320,H=180;
+    const seedHi=cloneCorners(BED_CALIB.high);
+    const seedLo=BED_CALIB.low?cloneCorners(BED_CALIB.low):seedLowPlane();
+
+    setAutoStatus(`Trace Plate: parking clear at High Z (${AUTO_Z_HIGH} mm)...`);
+    await mrGcode(`G90\nG1 Z${AUTO_Z_HIGH} F900\nG1 X${AUTO_PARK_XY[0]} Y${AUTO_PARK_XY[1]} F6000\nM400`);
+    await sleep(700);
+    if(autoAbort)throw new Error("Cancelled");
+    const hiFrame=await grabAveragedFrame(W,H,2);
+
+    setAutoStatus(`Trace Plate: parking clear at Low Z (${AUTO_Z_LOW} mm)...`);
+    await mrGcode(`G90\nG1 Z${AUTO_Z_LOW} F900\nG1 X${AUTO_PARK_XY[0]} Y${AUTO_PARK_XY[1]} F6000\nM400`);
+    await sleep(700);
+    if(autoAbort)throw new Error("Cancelled");
+    const loFrame=await grabAveragedFrame(W,H,2);
+
+    await mrGcode(`G90\nG1 X${AUTO_PARK_XY[0]} Y${AUTO_PARK_XY[1]} Z${AUTO_Z_HIGH} F6000\nM400`);
+
+    const hiRes=snapQuadToPlateEdges(hiFrame,W,H,seedHi,"high");
+    const loRes=snapQuadToPlateEdges(loFrame,W,H,seedLo,"low");
+    // If FL is off-screen on Low Z, keep it geometrically locked via projectAutoFL()
+    if(loRes.quad[3][1]>0.98||loRes.quad[3][0]<0.02){
+      loRes.quad[3]=projectAutoFL(hiRes.quad,loRes.quad[0],loRes.quad[1],loRes.quad[2]);
+    }
+    const errHi=validateQuad(hiRes.quad,BED_CALIB.high,"High Z");
+    const errLo=validateQuad(loRes.quad,BED_CALIB.low,"Low Z");
+    autoValidationError=errHi||errLo||null;
+    autoPreview={
+      z_top:AUTO_Z_HIGH,
+      z_low:AUTO_Z_LOW,
+      high:hiRes.quad,
+      low:loRes.quad,
+      tracePts:hiRes.tracePts.concat(loRes.tracePts)
+    };
+    alignPlane="high";
+    $("c_plane_hi").classList.add("on");$("c_plane_lo").classList.remove("on");
+    const meta=$("c_auto_meta");
+    if(meta)meta.textContent=`Trace ${hiRes.tracePts.length}+${loRes.tracePts.length} edge pts`;
+    if(pr)pr.hidden=false;
+    updateAutoValidationUI();
+    renderBedOverlays();
+    if(autoValidationError){
+      toast(`Trace Plate rejected: ${autoValidationError}`,1);
+    }else{
+      setAutoStatus("Trace Plate ready — check snapped edges & Save");
+      toast("Trace Plate snapped to gold PEI edges — click Save");
+    }
+  }catch(e){
+    autoPreview=null;autoValidationError=null;
+    renderBedOverlays();
+    setAutoStatus(e.message||"Trace Plate failed",true);
+    toast(e.message||"Trace Plate failed",1);
+  }finally{
+    autoRunning=false;
+    if(stBtn)stBtn.hidden=true;
+    if(goBtn)goBtn.disabled=false;
+    if(trBtn)trBtn.disabled=false;
+  }
+}
+if($("c_auto"))$("c_auto").onclick=runAutoCalibrate;
+if($("c_trace"))$("c_trace").onclick=runTracePlate;
+if($("c_auto_stop"))$("c_auto_stop").onclick=()=>{autoAbort=true;setAutoStatus("Stopping after current move...")};
+if($("c_auto_off"))$("c_auto_off").oninput=e=>{
+  autoTipOffset=parseFloat(e.target.value)||0;
+  if($("c_auto_off_v"))$("c_auto_off_v").textContent=autoTipOffset.toFixed(3);
+  recomputeAutoPreview();
+};
+if($("c_auto_save"))$("c_auto_save").onclick=()=>{
+  if(!autoPreview||!autoPreview.high)return;
+  const errHi=validateQuad(autoPreview.high,BED_CALIB.high,"High Z");
+  const errLo=autoPreview.low?validateQuad(autoPreview.low,BED_CALIB.low,"Low Z"):null;
+  if(errHi||errLo){
+    autoValidationError=errHi||errLo;
+    updateAutoValidationUI();
+    toast(`Save blocked: ${autoValidationError}`,1);
+    return;
+  }
+  BED_CALIB={
+    z_top:autoPreview.z_top,
+    z_low:autoPreview.z_low,
+    high:cloneCorners(autoPreview.high),
+    low:autoPreview.low?cloneCorners(autoPreview.low):null,
+    rot:bedRot()
+  };
+  saveBedCalib();
+  autoPreview=null;autoRawResult=null;autoValidationError=null;
+  if($("c_auto_prev_row"))$("c_auto_prev_row").hidden=true;
+  if($("c_auto_box"))$("c_auto_box").hidden=true;
+  renderBedOverlays();
+  toast(`Saved Auto 2-plane calibration (${BED_CALIB.z_top}→${BED_CALIB.z_low} mm)`);
+};
+if($("c_auto_discard"))$("c_auto_discard").onclick=()=>{
+  autoPreview=null;autoRawResult=null;autoValidationError=null;
+  if($("c_auto_prev_row"))$("c_auto_prev_row").hidden=true;
+  if($("c_auto_box"))$("c_auto_box").hidden=true;
+  if($("c_auto_save"))$("c_auto_save").disabled=false;
+  renderBedOverlays();
+  toast("Discarded auto preview — keeping previous calibration");
 };
 
 // Overlays persistence & rendering
@@ -1181,7 +1891,44 @@ async function tickOverlays(){
   }catch(e){}
 }
 
-// Telemetry (Beta 3 Pro fan RPM)
+// Telemetry (Beta 3 Pro fan RPM) + smoothed first-layer ETA
+let etaMetaFile="",etaMetaEst=null,etaMetaBusy=false,etaEma=null;
+async function ensureFileEstimatedTime(filename){
+  if(!filename){etaMetaFile="";etaMetaEst=null;etaEma=null;return}
+  if(filename===etaMetaFile||etaMetaBusy)return;
+  etaMetaBusy=true;etaMetaFile=filename;etaMetaEst=null;etaEma=null;
+  try{
+    const enc=encodeURIComponent(filename);
+    const j=await mrFetch(`/server/files/metadata?filename=${enc}`);
+    const est=j&&j.result?Number(j.result.estimated_time):NaN;
+    if(etaMetaFile===filename&&Number.isFinite(est)&&est>10)etaMetaEst=est;
+  }catch(e){}
+  etaMetaBusy=false;
+}
+function computeSmoothEta(jb,lCur){
+  const prog=Number(jb.progress||0);
+  const pdur=Number(jb.print_duration||0);
+  const raw=(jb.eta_s!=null&&isFinite(jb.eta_s)&&jb.eta_s>=0)?Number(jb.eta_s):null;
+  const st=String(jb.state||"").toLowerCase();
+  if(st!=="printing"&&st!=="paused"){etaEma=null;return null}
+  let target=raw;
+  if(etaMetaEst!=null&&etaMetaEst>10){
+    const estRem=Math.max(0,etaMetaEst-pdur);
+    // Avoid slow layer-1 spike: anchor to slicer estimate below 8% progress, blend 8%->40%
+    if(raw==null||prog<0.08||(lCur!=null&&lCur<=1&&prog<0.15)){
+      target=estRem;
+    }else{
+      const wRaw=clamp((prog-0.08)/0.32,0,1);
+      target=estRem*(1-wRaw)+raw*wRaw;
+    }
+  }else if(raw!=null&&prog<0.12){
+    // No slicer estimate yet: soften extreme early spikes while layer 1 prints
+    target=etaEma!=null?etaEma:raw;
+  }
+  if(target==null||!isFinite(target)||target<0)return etaEma;
+  etaEma=(etaEma==null||Math.abs(target-etaEma)>etaEma*0.6&&prog>0.35)?target:(etaEma*0.75+target*0.25);
+  return etaEma;
+}
 function fmtEta(sec){
   if(sec==null||!isFinite(sec)||sec<0)return "--";
   const m=Math.round(sec/60),h=Math.floor(m/60);
@@ -1196,27 +1943,67 @@ async function refreshTelemetry(){
     liveX=(typeof j.x_mm==="number"&&Number.isFinite(j.x_mm))?j.x_mm:null;
     liveY=(typeof j.y_mm==="number"&&Number.isFinite(j.y_mm))?j.y_mm:null;
     if(typeof j.z_mm==="number"&&Number.isFinite(j.z_mm)){liveZ=j.z_mm;if(OV.bed_mesh_ghost||OV.model_ghost||alignMode)renderBedOverlays()}
-    const nt=(j.temps&&j.temps.nozzle)||{},bt=(j.temps&&j.temps.bed)||{},ct=(j.temps&&j.temps.chamber)||{};
+    const jb=j.job||{};
+    let nt=(j.temps&&j.temps.nozzle)||{};
+    let activeTool=String(j.active_tool||"extruder");
+    let mrCurLayer=null,mrTotLayer=null;
+    try{
+      const mq=await mrFetch("/printer/objects/query?toolhead&gcode_move&print_stats&extruder&extruder1&extruder2&extruder3");
+      const ms=(mq&&mq.result&&mq.result.status)||{};
+      const gp=ms.gcode_move&&ms.gcode_move.gcode_position;
+      if(Array.isArray(gp)&&typeof gp[2]==="number"&&Number.isFinite(gp[2])){
+        liveGcodeZ=gp[2];
+        updateBedZOffset();
+      }
+      const pinfo=ms.print_stats&&ms.print_stats.info;
+      if(pinfo&&typeof pinfo==="object"){
+        if(pinfo.current_layer!=null&&Number.isFinite(+pinfo.current_layer)){mrCurLayer=Math.round(+pinfo.current_layer);wsCurLayer=mrCurLayer}
+        if(pinfo.total_layer!=null&&Number.isFinite(+pinfo.total_layer)){mrTotLayer=Math.round(+pinfo.total_layer);wsTotLayer=mrTotLayer}
+      }
+      const thName=ms.toolhead&&ms.toolhead.extruder?String(ms.toolhead.extruder):activeTool;
+      const thObj=ms[thName];
+      const thTgt=thObj&&Number.isFinite(+thObj.target)?+thObj.target:0;
+      let chosen=thName;
+      if(!(thTgt>0)){
+        let bestTgt=0,bestName=null;
+        for(const en of ["extruder","extruder1","extruder2","extruder3"]){
+          const eo=ms[en];
+          const tgt=eo&&Number.isFinite(+eo.target)?+eo.target:0;
+          if(tgt>bestTgt){bestTgt=tgt;bestName=en}
+        }
+        if(bestName)chosen=bestName;
+      }
+      const cObj=ms[chosen];
+      if(cObj&&(cObj.temperature!=null||cObj.target!=null)){
+        activeTool=chosen;
+        nt={temp:cObj.temperature!=null?+cObj.temperature:null,target:cObj.target!=null?+cObj.target:null};
+      }
+    }catch(e){}
+    const bt=(j.temps&&j.temps.bed)||{},ct=(j.temps&&j.temps.chamber)||{};
     $("t_noz").textContent=nt.temp!=null?nt.temp.toFixed(0)+"°C":"--";
     $("t_noz_s").textContent=nt.target!=null?"→ "+nt.target.toFixed(0)+"°C":"";
     $("t_bed").textContent=bt.temp!=null?bt.temp.toFixed(0)+"°C":"--";
     $("t_bed_s").textContent=bt.target!=null?"→ "+bt.target.toFixed(0)+"°C":"";
     $("t_cha").textContent=ct.temp!=null?ct.temp.toFixed(0)+"°C":"--";
     $("t_cha_s").textContent=ct.target!=null?"→ "+ct.target.toFixed(0)+"°C":"";
-    const jb=j.job||{};
     const pct=Math.round((jb.progress||0)*100);
     $("t_state").textContent=jb.state||"standby";
-    $("t_tool").textContent=String(j.active_tool||"extruder").replace("extruder","T").replace(/^T$/,"T0");
+    $("t_tool").textContent=activeTool.replace("extruder","T").replace(/^T$/,"T0");
     if(jb.filename&&jb.filename!==lastOvFile&&(OV.bed_mesh_ghost||OV.model_ghost))refreshPrintOverlays(true);
-    let lCur=jb.current_layer,lTot=jb.total_layer;
-    if(lCur==null&&OV_DATA&&OV_DATA.layer_height>0&&liveZ!=null&&liveZ>0.05){
+    let lCur=mrCurLayer!=null?mrCurLayer:(wsCurLayer!=null?wsCurLayer:jb.current_layer);
+    let lTot=mrTotLayer!=null?mrTotLayer:(wsTotLayer!=null?wsTotLayer:jb.total_layer);
+    if(lTot==null&&OV_DATA&&OV_DATA.layer_count>0)lTot=Math.round(OV_DATA.layer_count);
+    const progVal=Number.isFinite(+jb.progress)?+jb.progress:0;
+    const maxObjZ=(OV_DATA&&OV_DATA.object_height>0)?OV_DATA.object_height:260;
+    const partZForLayer=(liveGcodeZ!=null&&Number.isFinite(liveGcodeZ))?liveGcodeZ:((liveZ!=null&&Number.isFinite(liveZ)&&zBedOffset>0)?Math.max(0,liveZ-zBedOffset):liveZ);
+    if(lCur==null&&progVal>=0.02&&OV_DATA&&OV_DATA.layer_height>0&&partZForLayer!=null&&partZForLayer>0.05&&partZForLayer<=maxObjZ+0.5){
       const flh=OV_DATA.first_layer_height||OV_DATA.layer_height;
-      if(lTot==null&&OV_DATA.layer_count>0)lTot=Math.round(OV_DATA.layer_count);
-      const derived=1+Math.round(Math.max(0,liveZ-flh)/OV_DATA.layer_height);
+      const derived=1+Math.round(Math.max(0,partZForLayer-flh)/OV_DATA.layer_height);
       lCur=Math.max(1,lTot!=null&&lTot>0?Math.min(lTot,derived):derived);
     }
     $("t_layer").textContent=lCur!=null?`L ${lCur}/${lTot||"?"}`:"L --";
-    $("t_eta").textContent="ETA "+fmtEta(jb.eta_s);
+    ensureFileEstimatedTime(jb.filename||"");
+    $("t_eta").textContent="ETA "+fmtEta(computeSmoothEta(jb,lCur));
     $("t_bar").style.width=pct+"%";
     $("t_pct").textContent=pct+"%";
     $("t_file").textContent=jb.filename||"No active file";
@@ -1252,6 +2039,7 @@ function cplace(){
   zbadge.hidden=cz===1;
   if(cz>1)zbadge.textContent=cz.toFixed(1)+"× ↺";
   syncZoomBtns();
+  if(typeof alignMode!=="undefined"&&alignMode)renderBedOverlays();
 }
 function setZoomPreset(z){
   const w=cview.clientWidth,h=cview.clientHeight;
