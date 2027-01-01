@@ -465,7 +465,7 @@ try{
 }catch(e){}
 function saveBedCalib(){try{localStorage.setItem(BED_CALIB_KEY,JSON.stringify(BED_CALIB))}catch(e){}}
 
-let liveZ=null,alignMode=false,alignPlane="high",dragCorner=-1;
+let liveX=null,liveY=null,liveZ=null,alignMode=false,alignPlane="high",dragCorner=-1;
 const CORNER_LABELS=["BL","BR","FR","FL"];
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 
@@ -670,7 +670,7 @@ function setSvgShow(el,show){
   el.style.display=show?"":"none";
   el.setAttribute("visibility",show?"visible":"hidden");
 }
-let pipRaf=0;
+let pipRaf=0,pipCx=0.5,pipCy=0.30+0.5/2.8;
 function stopPipLoop(){if(pipRaf){cancelAnimationFrame(pipRaf);pipRaf=0}}
 function pipStep(){
   pipRaf=0;
@@ -678,9 +678,26 @@ function pipStep(){
   const img=$("cam");
   if(img.complete&&img.naturalWidth>0&&img.naturalHeight>0){
     try{
+      const nw=img.naturalWidth,nh=img.naturalHeight;
+      const z=2.8,sw=nw/z,sh=nh/z,halfW=0.5/z,halfH=0.5/z;
+      let tx=0.5,ty=0.30+halfH;
+      if(liveX!==null&&liveY!==null){
+        const H=solveHomography(getActiveQuad());
+        if(H){
+          const p=projectUvH(H,liveX/256.0,liveY/256.0,0);
+          if(Number.isFinite(p[0])&&Number.isFinite(p[1])){
+            tx=p[0]/1000;
+            ty=p[1]/1000;
+          }
+        }
+      }
+      const alpha=0.12;
+      pipCx+=(tx-pipCx)*alpha;
+      pipCy+=(ty-pipCy)*alpha;
+      const cx=clamp(pipCx,halfW,1-halfW);
+      const cy=clamp(pipCy,halfH,1-halfH);
+      const sx=(cx-halfW)*nw,sy=(cy-halfH)*nh;
       const pc=$("pip_c"),pg2=pc.getContext("2d");
-      const sw=img.naturalWidth/2.8,sh=img.naturalHeight/2.8;
-      const sx=(img.naturalWidth-sw)/2,sy=img.naturalHeight*0.30;
       pg2.drawImage(img,sx,sy,sw,sh,0,0,pc.width,pc.height);
     }catch(e){}
   }
@@ -763,11 +780,13 @@ function fmtEta(sec){
   return h>0?`${h}h ${m%60}m`:`${m}m`;
 }
 async function refreshTelemetry(){
-  if(document.hidden||tab!=="camera"||(pg!==2&&!OV.telemetry_hud&&!OV.bed_mesh_ghost&&!OV.model_ghost&&!alignMode))return;
+  if(document.hidden||tab!=="camera"||(pg!==2&&!OV.telemetry_hud&&!OV.bed_mesh_ghost&&!OV.model_ghost&&!OV.nozzle_pip&&!alignMode))return;
   try{
     const j=await api("/api/telemetry");
     TEL=j;
     if(!j||!j.ok){$("t_state").textContent="offline";return}
+    liveX=(typeof j.x_mm==="number"&&Number.isFinite(j.x_mm))?j.x_mm:null;
+    liveY=(typeof j.y_mm==="number"&&Number.isFinite(j.y_mm))?j.y_mm:null;
     if(typeof j.z_mm==="number"&&Number.isFinite(j.z_mm)){liveZ=j.z_mm;if(OV.bed_mesh_ghost||OV.model_ghost||alignMode)renderBedOverlays()}
     const nt=(j.temps&&j.temps.nozzle)||{},bt=(j.temps&&j.temps.bed)||{},ct=(j.temps&&j.temps.chamber)||{};
     $("t_noz").textContent=nt.temp!=null?nt.temp.toFixed(0)+"°C":"--";

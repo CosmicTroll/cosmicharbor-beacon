@@ -34,7 +34,7 @@
 #define malloc_trim(x) ((void)(x))           /* musl gives memory back by itself */
 #endif
 
-#define VERSION "0.4.2"
+#define VERSION "0.4.3"
 #define WEB_PORT 8796
 #define MAX_BODY 65536
 #define MAX_CONN 12
@@ -589,7 +589,17 @@ static void reply_telemetry(int fd)
                     jset(out, "active_tool", jstr(active_ext));
                     {
                         const Json *pos = th ? jget(th, "position") : NULL;
-                        double zmm = 0.0;
+                        double xmm = 0.0, ymm = 0.0, zmm = 0.0;
+                        if (pos && pos->t == J_ARR && pos->len >= 1 &&
+                            jto_double(pos->items[0], &xmm) == 0 && isfinite(xmm))
+                            jset(out, "x_mm", jdbl(xmm));
+                        else
+                            jset(out, "x_mm", jnull());
+                        if (pos && pos->t == J_ARR && pos->len >= 2 &&
+                            jto_double(pos->items[1], &ymm) == 0 && isfinite(ymm))
+                            jset(out, "y_mm", jdbl(ymm));
+                        else
+                            jset(out, "y_mm", jnull());
                         if (pos && pos->t == J_ARR && pos->len >= 3 &&
                             jto_double(pos->items[2], &zmm) == 0 && isfinite(zmm))
                             jset(out, "z_mm", jdbl(zmm));
