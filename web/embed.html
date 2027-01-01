@@ -535,6 +535,35 @@ function svgEl(tag,attrs){
   return e;
 }
 
+let OV_DATA=null,ovDataT=0,lastOvFile="",ovDataBusy=false;
+function lerpRgb(a,b,t){
+  const r=Math.round(a[0]+(b[0]-a[0])*t);
+  const g=Math.round(a[1]+(b[1]-a[1])*t);
+  const bl=Math.round(a[2]+(b[2]-a[2])*t);
+  return `rgb(${r},${g},${bl})`;
+}
+/* Fluidd-style blue -> pale cream -> red bed mesh heatmap color */
+function meshColor(v,minV,maxV){
+  const span=Math.max(0.01,maxV-minV);
+  const t=clamp((v-minV)/span,0,1);
+  if(t<0.5)return lerpRgb([59,130,246],[254,252,232],t/0.5);
+  return lerpRgb([254,252,232],[239,68,68],(t-0.5)/0.5);
+}
+async function refreshPrintOverlays(force){
+  if(document.hidden||tab!=="camera"||ovDataBusy)return;
+  if(!force&&!OV.bed_mesh_ghost&&!OV.model_ghost)return;
+  ovDataBusy=true;
+  try{
+    const j=await api("/api/print_overlays");
+    if(j&&j.ok){
+      OV_DATA=j;
+      if(j.filename)lastOvFile=j.filename;
+      if(OV.bed_mesh_ghost||OV.model_ghost||alignMode)renderBedOverlays();
+    }
+  }catch(e){}
+  ovDataBusy=false;
+}
+
 function renderBedOverlays(){
   const bsvg=$("bed_svg"),gm=$("g_mesh"),gmod=$("g_model"),gc=$("g_calib");
   const showMesh=!!OV.bed_mesh_ghost||alignMode;
@@ -556,40 +585,120 @@ function renderBedOverlays(){
   const H=solveHomography(quad);
   if(!H)return;
 
-  // Bed-Mesh / Footprint Ghost: outer border + 4x4 inner lines flat on bed quad
+  // Bed-Mesh / Footprint Ghost: real Fluidd-style heatmap or 4x4 reference grid fallback
   if(showMesh){
     gm.textContent="";
-    const c=[projectUvH(H,0,0,0),projectUvH(H,1,0,0),projectUvH(H,1,1,0),projectUvH(H,0,1,0)];
-    gm.append(svgEl("polygon",{
-      points:c.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
-      fill:"#38bdf81c",stroke:"#38bdf8","stroke-opacity":".9","stroke-width":"3.2"
-    }));
-    const steps=[0.2,0.4,0.6,0.8];
-    for(const t of steps){
-      const a=projectUvH(H,t,0,0),b=projectUvH(H,t,1,0);
-      gm.append(svgEl("line",{x1:a[0].toFixed(1),y1:a[1].toFixed(1),x2:b[0].toFixed(1),y2:b[1].toFixed(1),stroke:"#38bdf8","stroke-opacity":".58","stroke-width":"1.8"}));
-      const d=projectUvH(H,0,t,0),e=projectUvH(H,1,t,0);
-      gm.append(svgEl("line",{x1:d[0].toFixed(1),y1:d[1].toFixed(1),x2:e[0].toFixed(1),y2:e[1].toFixed(1),stroke:"#38bdf8","stroke-opacity":".58","stroke-width":"1.8"}));
+    const bm=OV_DATA&&OV_DATA.bed_mesh;
+    const mat=bm&&Array.isArray(bm.probed_matrix)&&bm.probed_matrix.length>1?bm.probed_matrix:null;
+    const hasBounds=bm&&Array.isArray(bm.mesh_min)&&bm.mesh_min.length>=2&&Array.isArray(bm.mesh_max)&&bm.mesh_max.length>=2;
+    if(mat&&hasBounds&&!alignMode){
+      const rows=mat.length,cols=Array.isArray(mat[0])?mat[0].length:0;
+      let minV=Infinity,maxV=-Infinity;
+      for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+        const v=Number(mat[r][c]);
+        if(Number.isFinite(v)){if(v<minV)minV=v;if(v>maxV)maxV=v}
+      }
+      if(cols>1&&Number.isFinite(minV)&&Number.isFinite(maxV)){
+        const x0=Number(bm.mesh_min[0]),y0=Number(bm.mesh_min[1]);
+        const x1=Number(bm.mesh_max[0]),y1=Number(bm.mesh_max[1]);
+        const dx=(x1-x0)/(cols-1),dy=(y1-y0)/(rows-1);
+        for(let r=0;r<rows-1;r++){
+          for(let c=0;c<cols-1;c++){
+            const v00=Number(mat[r][c]),v10=Number(mat[r][c+1]);
+            const v11=Number(mat[r+1][c+1]),v01=Number(mat[r+1][c]);
+            const avg=(v00+v10+v11+v01)/4;
+            const u0=(x0+c*dx)/256,u1=(x0+(c+1)*dx)/256;
+            const vv0=(y0+r*dy)/256,vv1=(y0+(r+1)*dy)/256;
+            const q=[projectUvH(H,u0,vv0,0),projectUvH(H,u1,vv0,0),projectUvH(H,u1,vv1,0),projectUvH(H,u0,vv1,0)];
+            gm.append(svgEl("polygon",{
+              points:q.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+              fill:meshColor(avg,minV,maxV),"fill-opacity":".52",
+              stroke:"#ffffff","stroke-opacity":".28","stroke-width":"1.1"
+            }));
+          }
+        }
+        const outer=[projectUvH(H,0,0,0),projectUvH(H,1,0,0),projectUvH(H,1,1,0),projectUvH(H,0,1,0)];
+        gm.append(svgEl("polygon",{
+          points:outer.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+          fill:"none",stroke:"#38bdf8","stroke-opacity":".55","stroke-width":"2.0"
+        }));
+        const lblPos=projectUvH(H,x0/256,y1/256,0);
+        const rng=(maxV-minV).toFixed(2);
+        const lbl=svgEl("text",{x:(lblPos[0]+10).toFixed(1),y:(lblPos[1]-10).toFixed(1),fill:"#fefce8","font-size":"22","font-weight":"700","font-family":"ui-monospace,monospace","stroke":"#000000","stroke-width":"3","paint-order":"stroke"});
+        lbl.textContent=`Range ${rng} mm`;
+        gm.append(lbl);
+      }
+    }else{
+      const c=[projectUvH(H,0,0,0),projectUvH(H,1,0,0),projectUvH(H,1,1,0),projectUvH(H,0,1,0)];
+      gm.append(svgEl("polygon",{
+        points:c.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+        fill:"#38bdf81c",stroke:"#38bdf8","stroke-opacity":".9","stroke-width":"3.2"
+      }));
+      const steps=[0.2,0.4,0.6,0.8];
+      for(const t of steps){
+        const a=projectUvH(H,t,0,0),b=projectUvH(H,t,1,0);
+        gm.append(svgEl("line",{x1:a[0].toFixed(1),y1:a[1].toFixed(1),x2:b[0].toFixed(1),y2:b[1].toFixed(1),stroke:"#38bdf8","stroke-opacity":".58","stroke-width":"1.8"}));
+        const d=projectUvH(H,0,t,0),e=projectUvH(H,1,t,0);
+        gm.append(svgEl("line",{x1:d[0].toFixed(1),y1:d[1].toFixed(1),x2:e[0].toFixed(1),y2:e[1].toFixed(1),stroke:"#38bdf8","stroke-opacity":".58","stroke-width":"1.8"}));
+      }
     }
   }
 
-  // Finished-Model Ghost: perspective-projected wireframe footprint + prism (40 mm tall)
+  // Finished-Model Ghost: real exclude_object polygon + object_height, or centered prism fallback
   if(showModel){
     gmod.textContent="";
-    const u0=0.34,u1=0.66,v0=0.34,v1=0.66,h=40;
-    const b=[projectUvH(H,u0,v0,0),projectUvH(H,u1,v0,0),projectUvH(H,u1,v1,0),projectUvH(H,u0,v1,0)];
-    const tp=[projectUvH(H,u0,v0,h),projectUvH(H,u1,v0,h),projectUvH(H,u1,v1,h),projectUvH(H,u0,v1,h)];
-    gmod.append(svgEl("polygon",{
-      points:b.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
-      fill:"#a78bfa22",stroke:"#a78bfa","stroke-opacity":".9","stroke-width":"2.6","stroke-dasharray":"12 8"
-    }));
-    for(let i=0;i<4;i++){
-      gmod.append(svgEl("line",{x1:b[i][0].toFixed(1),y1:b[i][1].toFixed(1),x2:tp[i][0].toFixed(1),y2:tp[i][1].toFixed(1),stroke:"#a78bfa","stroke-opacity":".72","stroke-width":"2.0","stroke-dasharray":"8 6"}));
+    const objs=(OV_DATA&&Array.isArray(OV_DATA.objects))?OV_DATA.objects.filter(o=>o&&Array.isArray(o.polygon)&&o.polygon.length>=3):[];
+    if(objs.length>0){
+      const objH=(OV_DATA&&typeof OV_DATA.object_height==="number"&&OV_DATA.object_height>0.5)?OV_DATA.object_height:40;
+      for(const obj of objs){
+        const poly=obj.polygon;
+        const base=poly.map(p=>projectUvH(H,Number(p[0])/256,Number(p[1])/256,0));
+        const top=poly.map(p=>projectUvH(H,Number(p[0])/256,Number(p[1])/256,objH));
+        // Translucent purple vertical walls
+        for(let i=0;i<poly.length;i++){
+          const j=(i+1)%poly.length;
+          const wall=[base[i],base[j],top[j],top[i]];
+          gmod.append(svgEl("polygon",{
+            points:wall.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+            fill:"#a78bfa","fill-opacity":".14",stroke:"none"
+          }));
+        }
+        // Crisp dashed base
+        gmod.append(svgEl("polygon",{
+          points:base.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+          fill:"#a78bfa1a",stroke:"#a78bfa","stroke-opacity":".9","stroke-width":"2.4","stroke-dasharray":"10 7"
+        }));
+        // Vertical corner edges (keep sparse on high-vertex polygons)
+        const stride=Math.max(1,Math.floor(poly.length/8));
+        for(let i=0;i<poly.length;i+=stride){
+          gmod.append(svgEl("line",{
+            x1:base[i][0].toFixed(1),y1:base[i][1].toFixed(1),
+            x2:top[i][0].toFixed(1),y2:top[i][1].toFixed(1),
+            stroke:"#a78bfa","stroke-opacity":".62","stroke-width":"1.6","stroke-dasharray":"6 5"
+          }));
+        }
+        // Solid top outline
+        gmod.append(svgEl("polygon",{
+          points:top.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+          fill:"#a78bfa16",stroke:"#c4b5fd","stroke-opacity":".96","stroke-width":"2.6"
+        }));
+      }
+    }else{
+      const u0=0.34,u1=0.66,v0=0.34,v1=0.66,h=40;
+      const b=[projectUvH(H,u0,v0,0),projectUvH(H,u1,v0,0),projectUvH(H,u1,v1,0),projectUvH(H,u0,v1,0)];
+      const tp=[projectUvH(H,u0,v0,h),projectUvH(H,u1,v0,h),projectUvH(H,u1,v1,h),projectUvH(H,u0,v1,h)];
+      gmod.append(svgEl("polygon",{
+        points:b.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+        fill:"#a78bfa22",stroke:"#a78bfa","stroke-opacity":".9","stroke-width":"2.6","stroke-dasharray":"12 8"
+      }));
+      for(let i=0;i<4;i++){
+        gmod.append(svgEl("line",{x1:b[i][0].toFixed(1),y1:b[i][1].toFixed(1),x2:tp[i][0].toFixed(1),y2:tp[i][1].toFixed(1),stroke:"#a78bfa","stroke-opacity":".72","stroke-width":"2.0","stroke-dasharray":"8 6"}));
+      }
+      gmod.append(svgEl("polygon",{
+        points:tp.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
+        fill:"#a78bfa18",stroke:"#c4b5fd","stroke-opacity":".95","stroke-width":"2.6"
+      }));
     }
-    gmod.append(svgEl("polygon",{
-      points:tp.map(pt=>pt[0].toFixed(1)+","+pt[1].toFixed(1)).join(" "),
-      fill:"#a78bfa18",stroke:"#c4b5fd","stroke-opacity":".95","stroke-width":"2.6"
-    }));
   }
 
   // Interactive 4-corner handles during Align Bed mode
@@ -626,6 +735,7 @@ $("bed_svg").addEventListener("pointermove",ev=>{
     BED_CALIB.high[dragCorner]=[nx,ny];
   }
   renderBedOverlays();
+  if((OV.bed_mesh_ghost||OV.model_ghost)&&!OV_DATA)refreshPrintOverlays(true);
 });
 function endCornerDrag(ev){
   if(dragCorner>=0){
@@ -799,7 +909,14 @@ async function refreshTelemetry(){
     const pct=Math.round((jb.progress||0)*100);
     $("t_state").textContent=jb.state||"standby";
     $("t_tool").textContent=String(j.active_tool||"extruder").replace("extruder","T").replace(/^T$/,"T0");
-    $("t_layer").textContent=jb.current_layer!=null?`L ${jb.current_layer}/${jb.total_layer||"?"}`:"L --";
+    if(jb.filename&&jb.filename!==lastOvFile&&(OV.bed_mesh_ghost||OV.model_ghost))refreshPrintOverlays(true);
+    let lCur=jb.current_layer,lTot=jb.total_layer;
+    if(lCur==null&&OV_DATA&&OV_DATA.layer_height>0&&liveZ!=null&&liveZ>0.05){
+      const flh=OV_DATA.first_layer_height||OV_DATA.layer_height;
+      lCur=Math.max(1,1+Math.round(Math.max(0,liveZ-flh)/OV_DATA.layer_height));
+      if(lTot==null&&OV_DATA.layer_count>0)lTot=Math.round(OV_DATA.layer_count);
+    }
+    $("t_layer").textContent=lCur!=null?`L ${lCur}/${lTot||"?"}`:"L --";
     $("t_eta").textContent="ETA "+fmtEta(jb.eta_s);
     $("t_bar").style.width=pct+"%";
     $("t_pct").textContent=pct+"%";
@@ -935,7 +1052,7 @@ async function refreshState(force){
   try{const j=await api("/api/state");if(force||!(sending||Date.now()<busyUntil)){S=j;render()}}
   catch(e){if(S){S.camera=false;render()}}
 }
-function stopTimers(){releaseActive();stopPipLoop();stopVideo();stopScreenPoll();clearInterval(fpsT);clearInterval(telT);clearInterval(stateT);clearInterval(lampT);clearInterval(ovT)}
+function stopTimers(){releaseActive();stopPipLoop();stopVideo();stopScreenPoll();clearInterval(fpsT);clearInterval(telT);clearInterval(stateT);clearInterval(lampT);clearInterval(ovT);clearInterval(ovDataT)}
 function startTimers(){
   stopTimers();if(document.hidden)return;
   if(tab==="camera"){
@@ -944,6 +1061,8 @@ function startTimers(){
     telT=setInterval(refreshTelemetry,2500);
     if(OV.nozzle_pip)startPipLoop();
     ovT=setInterval(tickOverlays,1800);
+    if(OV.bed_mesh_ghost||OV.model_ghost)refreshPrintOverlays(true);
+    ovDataT=setInterval(refreshPrintOverlays,5000);
   }else loadScreenFrame();
   stateT=setInterval(()=>refreshState(0),8000);
   lampT=setInterval(()=>{if(S&&S.config&&S.config.light_host)lampGo(null)},15000);
