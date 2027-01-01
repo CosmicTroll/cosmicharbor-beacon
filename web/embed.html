@@ -264,6 +264,7 @@ a.btn{font-size:11px;color:var(--mut);padding:4px 7px}
               <button type="button" class="mini on" id="c_plane_hi">High Z (0)</button>
               <button type="button" class="mini" id="c_plane_lo">Low Z (100)</button>
               <button type="button" class="mini pri" id="c_save_plane">Save Plane</button>
+              <button type="button" class="mini" id="c_rot" title="Rotate bed XY axis mapping without re-dragging corners">Axis: 270°</button>
               <button type="button" class="mini" id="c_reset">Reset</button>
               <span id="c_z_read" style="font-size:10.5px;color:var(--mut);margin-left:auto;font-family:ui-monospace,monospace">Z: --</span>
             </div>
@@ -470,9 +471,26 @@ let liveX=null,liveY=null,liveZ=null,alignMode=false,alignPlane="high",dragCorne
 const CORNER_LABELS=["BL","BR","FR","FL"];
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 
+/* Axis orientation presets mapping Klipper (u=x/256, v=y/256) to [BL, BR, FR, FL].
+   Default 270° matches C5 Pro left-wall camera: BL=(0,1), BR=(1,1), FR=(1,0), FL=(0,0). */
+const BED_ROT_SRC={
+  0:[[0,0],[1,0],[1,1],[0,1]],
+  90:[[1,0],[1,1],[0,1],[0,0]],
+  180:[[1,1],[0,1],[0,0],[1,0]],
+  270:[[0,1],[1,1],[1,0],[0,0]]
+};
+function bedRot(){
+  const r=Number(BED_CALIB.rot);
+  return (r===0||r===90||r===180||r===270)?r:270;
+}
+function updateRotBtn(){
+  const b=$("c_rot");
+  if(b)b.textContent=`Axis: ${bedRot()}°`;
+}
+
 /* Solve 8x8 linear system A*x = b for projective homography H: (u,v) -> (x,y). */
 function solveHomography(quad){
-  const src=[[0,0],[1,0],[1,1],[0,1]];
+  const src=BED_ROT_SRC[bedRot()];
   const A=[],b=[];
   for(let i=0;i<4;i++){
     const u=src[i][0],v=src[i][1],x=quad[i][0],y=quad[i][1];
@@ -920,6 +938,15 @@ $("cb_align").onchange=e=>{
   renderBedOverlays();
   if(alignMode)refreshTelemetry();
 };
+updateRotBtn();
+if($("c_rot"))$("c_rot").onclick=()=>{
+  const steps=[270,0,90,180];
+  const cur=bedRot();
+  BED_CALIB.rot=steps[(steps.indexOf(cur)+1)%steps.length];
+  saveBedCalib();
+  updateRotBtn();
+  renderBedOverlays();
+};
 $("c_plane_hi").onclick=()=>{alignPlane="high";$("c_plane_hi").classList.add("on");$("c_plane_lo").classList.remove("on");renderBedOverlays()};
 $("c_plane_lo").onclick=()=>{alignPlane="low";$("c_plane_lo").classList.add("on");$("c_plane_hi").classList.remove("on");renderBedOverlays()};
 $("c_save_plane").onclick=()=>{
@@ -1103,8 +1130,9 @@ async function refreshTelemetry(){
     let lCur=jb.current_layer,lTot=jb.total_layer;
     if(lCur==null&&OV_DATA&&OV_DATA.layer_height>0&&liveZ!=null&&liveZ>0.05){
       const flh=OV_DATA.first_layer_height||OV_DATA.layer_height;
-      lCur=Math.max(1,1+Math.round(Math.max(0,liveZ-flh)/OV_DATA.layer_height));
       if(lTot==null&&OV_DATA.layer_count>0)lTot=Math.round(OV_DATA.layer_count);
+      const derived=1+Math.round(Math.max(0,liveZ-flh)/OV_DATA.layer_height);
+      lCur=Math.max(1,lTot!=null&&lTot>0?Math.min(lTot,derived):derived);
     }
     $("t_layer").textContent=lCur!=null?`L ${lCur}/${lTot||"?"}`:"L --";
     $("t_eta").textContent="ETA "+fmtEta(jb.eta_s);
