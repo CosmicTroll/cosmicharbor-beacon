@@ -34,7 +34,7 @@
 #define malloc_trim(x) ((void)(x))           /* musl gives memory back by itself */
 #endif
 
-#define VERSION "0.4.4"
+#define VERSION "0.4.5"
 #define WEB_PORT 8796
 #define MAX_BODY 65536
 #define MAX_CONN 12
