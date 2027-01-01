@@ -266,6 +266,7 @@ a.btn{font-size:11px;color:var(--mut);padding:4px 7px}
               <button type="button" class="mini" id="c_rot" title="Rotate bed XY axis mapping without re-dragging corners">Axis: 270°</button>
               <button type="button" class="mini" id="c_reset">Reset</button>
               <span id="c_z_read" style="font-size:10.5px;color:var(--mut);margin-left:auto;font-family:ui-monospace,monospace">Z: --</span>
+              <span id="c_hint" style="flex-basis:100%;font-size:10.5px;color:var(--mut);line-height:1.25;padding-top:1px">Drag all 4 corners onto the gold plate edges.</span>
             </div>
             <label class="tog"><span>CH Lighthouse Watermark<small>Subtle corner badge</small></span><input type="checkbox" data-ov="watermark"></label>
             <label class="tog"><span>GC200 Hardware Accel<small id="gc_info">Checking /dev/c5_2d...</small></span><input type="checkbox" data-ov="gc200_accel"></label>
@@ -515,13 +516,53 @@ function solveHomography(quad){
   return b; // [h0..h7], h8=1
 }
 
+/* Project Low-Z FL (index 3) from visible BL, BR, FR using High-Z foreshortening basis.
+   Keeps FL accurate even when cropped below the camera viewport, with safe bounds. */
+function projectAutoFL(high,bl,br,fr){
+  const hBL=high[0],hBR=high[1],hFR=high[2],hFL=high[3];
+  const u0=hBL[0]-hBR[0],u1=hBL[1]-hBR[1];
+  const v0=hFR[0]-hBR[0],v1=hFR[1]-hBR[1];
+  const w0=hFL[0]-hBR[0],w1=hFL[1]-hBR[1];
+  const det=u0*v1-u1*v0;
+  const lu0=bl[0]-br[0],lu1=bl[1]-br[1];
+  const lv0=fr[0]-br[0],lv1=fr[1]-br[1];
+  let fx,fy;
+  if(Math.abs(det)>1e-5){
+    const a=clamp((w0*v1-w1*v0)/det,0.2,2.5);
+    const b=clamp((u0*w1-u1*w0)/det,0.2,2.5);
+    fx=br[0]+a*lu0+b*lv0;
+    fy=br[1]+a*lu1+b*lv1;
+  }else{
+    fx=bl[0]+lv0;
+    fy=bl[1]+lv1;
+  }
+  return[clamp(fx,-0.8,1.8),clamp(fy,-0.8,2.2)];
+}
+
+function seedLowPlane(){
+  const hi=BED_CALIB.high;
+  const bl=[hi[0][0],clamp(hi[0][1]+0.16,0.02,0.98)];
+  const br=[hi[1][0],clamp(hi[1][1]+0.16,0.02,0.98)];
+  const fr=[hi[2][0],clamp(hi[2][1]+0.16,0.02,0.98)];
+  return[bl,br,fr,projectAutoFL(hi,bl,br,fr)];
+}
+
+function updateCalibHint(){
+  const h=$("c_hint");
+  if(!h)return;
+  if(alignPlane==="low"){
+    h.textContent="Match the 3 visible corners (BL, BR, FR) — FL projects off-screen automatically.";
+  }else{
+    h.textContent="Drag all 4 corners onto the gold plate edges.";
+  }
+}
+
 /* Compute active 4 bed corners interpolated by live z_mm (or active calibration plane). */
 function getActiveQuad(){
   if(alignMode){
     if(alignPlane==="low"){
       if(BED_CALIB.low)return cloneCorners(BED_CALIB.low);
-      // Seed low plane preview using downward parallax fallback
-      return BED_CALIB.high.map(pt=>[pt[0],clamp(pt[1]+0.16,0.02,0.98)]);
+      return seedLowPlane();
     }
     return cloneCorners(BED_CALIB.high);
   }
@@ -536,7 +577,7 @@ function getActiveQuad(){
   }
   // Single-plane fallback: gentle downward parallax per mm of Z drop
   const dy=clamp(z,0,260)*0.0018;
-  return BED_CALIB.high.map(pt=>[pt[0],clamp(pt[1]+dy,0.0,1.25)]);
+  return BED_CALIB.high.map(pt=>[pt[0],clamp(pt[1]+dy,0.0,1.8)]);
 }
 
 function projectUvH(H,u,v,hMm){
@@ -901,21 +942,42 @@ function renderBedOverlays(){
     }
   }
 
-  // Interactive 4-corner handles during Align Bed mode
+  // Interactive corner handles during Align Bed mode (4 on High Z, 3 + auto FL on Low Z)
   if(alignMode){
     gc.textContent="";
+    updateCalibHint();
     for(let i=0;i<4;i++){
       const x=quad[i][0]*1000,y=quad[i][1]*1000;
-      const g=svgEl("g",{class:"c-handle","data-idx":i});
-      g.append(svgEl("circle",{cx:x.toFixed(1),cy:y.toFixed(1),r:"26",fill:"#ff7a1a55",stroke:"#fff","stroke-width":"4"}));
-      const tx=svgEl("text",{x:(x+32).toFixed(1),y:(y+8).toFixed(1),fill:"#fff","font-size":"28","font-weight":"700","font-family":"ui-monospace,monospace"});
-      tx.textContent=CORNER_LABELS[i];
-      g.append(tx);
-      g.addEventListener("pointerdown",ev=>{
-        ev.stopPropagation();ev.preventDefault();
-        dragCorner=i;
-        try{bsvg.setPointerCapture(ev.pointerId)}catch(e){}
-      });
+      const isAutoFL=(alignPlane==="low"&&i===3);
+      const offScreen=(quad[i][0]<0.02||quad[i][0]>0.98||quad[i][1]<0.02||quad[i][1]>0.98);
+      if(isAutoFL&&offScreen){
+        const bx=clamp(x,125,875),by=clamp(y,38,960);
+        const arrow=quad[i][1]>0.98?"↓":(quad[i][1]<0.02?"↑":(quad[i][0]<0.02?"←":"→"));
+        const bg=svgEl("g",{opacity:".92"});
+        bg.append(svgEl("rect",{x:(bx-118).toFixed(1),y:(by-22).toFixed(1),width:"236",height:"34",rx:"8",fill:"#000000c8",stroke:"#ff7a1a","stroke-width":"2","stroke-dasharray":"6 4"}));
+        const bt=svgEl("text",{x:bx.toFixed(1),y:(by+2).toFixed(1),fill:"#ffbd82","font-size":"19","font-weight":"700","text-anchor":"middle","font-family":"ui-monospace,monospace"});
+        bt.textContent=`${arrow} FL auto (off-screen)`;
+        bg.append(bt);
+        gc.append(bg);
+        continue;
+      }
+      const g=svgEl("g",{class:isAutoFL?"":"c-handle","data-idx":i});
+      if(isAutoFL){
+        g.append(svgEl("circle",{cx:x.toFixed(1),cy:y.toFixed(1),r:"22",fill:"#ff7a1a22",stroke:"#ffbd82","stroke-width":"3","stroke-dasharray":"7 5"}));
+        const tx=svgEl("text",{x:(x+28).toFixed(1),y:(y+7).toFixed(1),fill:"#ffbd82","font-size":"22","font-weight":"700","font-family":"ui-monospace,monospace"});
+        tx.textContent="FL (auto)";
+        g.append(tx);
+      }else{
+        g.append(svgEl("circle",{cx:x.toFixed(1),cy:y.toFixed(1),r:"26",fill:"#ff7a1a55",stroke:"#fff","stroke-width":"4"}));
+        const tx=svgEl("text",{x:(x+32).toFixed(1),y:(y+8).toFixed(1),fill:"#fff","font-size":"28","font-weight":"700","font-family":"ui-monospace,monospace"});
+        tx.textContent=CORNER_LABELS[i];
+        g.append(tx);
+        g.addEventListener("pointerdown",ev=>{
+          ev.stopPropagation();ev.preventDefault();
+          dragCorner=i;
+          try{bsvg.setPointerCapture(ev.pointerId)}catch(e){}
+        });
+      }
       gc.append(g);
     }
   }
@@ -929,8 +991,11 @@ $("bed_svg").addEventListener("pointermove",ev=>{
   const nx=clamp((ev.clientX-r.left)/r.width,0,1);
   const ny=clamp((ev.clientY-r.top)/r.height,0,1);
   if(alignPlane==="low"){
-    if(!BED_CALIB.low)BED_CALIB.low=BED_CALIB.high.map(pt=>[pt[0],clamp(pt[1]+0.16,0.02,0.98)]);
-    BED_CALIB.low[dragCorner]=[nx,ny];
+    if(!BED_CALIB.low)BED_CALIB.low=seedLowPlane();
+    if(dragCorner<3){
+      BED_CALIB.low[dragCorner]=[nx,ny];
+      BED_CALIB.low[3]=projectAutoFL(BED_CALIB.high,BED_CALIB.low[0],BED_CALIB.low[1],BED_CALIB.low[2]);
+    }
   }else{
     BED_CALIB.high[dragCorner]=[nx,ny];
   }
@@ -967,7 +1032,7 @@ $("c_plane_hi").onclick=()=>{alignPlane="high";$("c_plane_hi").classList.add("on
 $("c_plane_lo").onclick=()=>{alignPlane="low";$("c_plane_lo").classList.add("on");$("c_plane_hi").classList.remove("on");renderBedOverlays()};
 $("c_save_plane").onclick=()=>{
   if(alignPlane==="low"){
-    if(!BED_CALIB.low)BED_CALIB.low=BED_CALIB.high.map(pt=>[pt[0],clamp(pt[1]+0.16,0.02,0.98)]);
+    if(!BED_CALIB.low)BED_CALIB.low=seedLowPlane();
     if(liveZ!=null&&liveZ>BED_CALIB.z_top+1)BED_CALIB.z_low=Math.round(liveZ);
     toast(`Saved Low Z plane (${BED_CALIB.z_low} mm)`);
   }else{
