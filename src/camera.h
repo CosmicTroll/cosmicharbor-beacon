@@ -62,5 +62,8 @@ const Xu4RegDef *xu4_find_def(uint16_t addr);
 const char *xu4_blocked_reason(uint16_t addr);
 int xu4_read_reg(const char *dev, uint16_t addr, int *val, int *len_out);
 int xu4_write_reg(const char *dev, uint16_t addr, int val, int *readback);
+/* Atomic Unicorn sequence: sets V4L2 Sharpness (9963803) to 0 FIRST, then writes
+ * 0x2132=1, 0x2136=-1, 0x213A=3, 0x2185=56, 0x2186=126, 0x2160..0x2165=[18,34,56,76,92,106]. */
+int xu4_apply_unicorn(const char *dev, int *sharpness_ok);
 Json *xu4_state_json(const char *dev);
 #endif

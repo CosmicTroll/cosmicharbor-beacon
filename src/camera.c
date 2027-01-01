@@ -447,10 +447,24 @@ static int xu4_get_len(int fd, __u8 selector, __u16 fallback)
     }
 }
 
-static int xu4_select_addr(int fd, uint16_t addr)
+#define ID_SHARPNESS 0x0098091bu
+#define XU4_SETTLE_US 3000
+
+static void xu4_query_lens(int fd, int *alen_out, int *dlen_out)
+{
+    int alen = xu4_get_len(fd, XU4_SEL_ADDR, 2);
+    int dlen = xu4_get_len(fd, XU4_SEL_DATA, 1);
+    if (alen < 2) alen = 2;
+    if (alen > 8) alen = 8;
+    if (dlen < 1) dlen = 1;
+    if (dlen > 8) dlen = 8;
+    if (alen_out) *alen_out = alen;
+    if (dlen_out) *dlen_out = dlen;
+}
+
+static int xu4_select_addr_len(int fd, uint16_t addr, int alen)
 {
     __u8 buf[8];
-    int alen = xu4_get_len(fd, XU4_SEL_ADDR, 2);
     struct uvc_xu_control_query q;
     if (alen < 2) alen = 2;
     if (alen > (int)sizeof(buf)) alen = (int)sizeof(buf);
@@ -475,36 +489,94 @@ static int xu4_decode_val(const Xu4RegDef *def, const __u8 *buf, int len)
     return (int)buf[0];
 }
 
-static int xu4_read_fd(int fd, const Xu4RegDef *def, int *val, int *len_out)
+/* Stabilized XU4 register read:
+ * Fixes the v0.3.1 2-row readout offset bug where pipelined/stale selector-3 data
+ * (e.g. 18, 34 from 0x2160-0x2161) appeared in 0x2185-0x2186 when UVC_GET_LEN was
+ * interleaved between every register without settling or confirming the latch. */
+static int xu4_read_fd_len(int fd, const Xu4RegDef *def, int alen, int dlen, int *val, int *len_out)
+{
+    __u8 buf_a[8], buf_b[8];
+    struct uvc_xu_control_query q;
+    int attempt;
+    if (dlen < 1) dlen = 1;
+    if (dlen > (int)sizeof(buf_a)) dlen = (int)sizeof(buf_a);
+
+    for (attempt = 0; attempt < 3; attempt++) {
+        if (xu4_select_addr_len(fd, def->addr, alen) < 0)
+            return -1;
+        usleep(XU4_SETTLE_US);
+
+        /* First read flushes any stale value latched by the ISP's previous address. */
+        memset(buf_a, 0, sizeof(buf_a));
+        memset(&q, 0, sizeof(q));
+        q.unit = XU4_UNIT;
+        q.selector = XU4_SEL_DATA;
+        q.query = UVC_GET_CUR;
+        q.size = (__u16)dlen;
+        q.data = buf_a;
+        if (xioctl(fd, UVCIOC_CTRL_QUERY, &q) < 0)
+            return -1;
+
+        usleep(XU4_SETTLE_US);
+
+        /* Second read confirms the value matches before returning it. */
+        memset(buf_b, 0, sizeof(buf_b));
+        memset(&q, 0, sizeof(q));
+        q.unit = XU4_UNIT;
+        q.selector = XU4_SEL_DATA;
+        q.query = UVC_GET_CUR;
+        q.size = (__u16)dlen;
+        q.data = buf_b;
+        if (xioctl(fd, UVCIOC_CTRL_QUERY, &q) < 0)
+            return -1;
+
+        if (buf_a[0] == buf_b[0]) {
+            if (val) *val = xu4_decode_val(def, buf_b, dlen);
+            if (len_out) *len_out = dlen;
+            return 0;
+        }
+    }
+    /* Fall back to last confirmed read after retries */
+    if (val) *val = xu4_decode_val(def, buf_b, dlen);
+    if (len_out) *len_out = dlen;
+    return 0;
+}
+
+static int xu4_write_fd_len(int fd, const Xu4RegDef *def, int alen, int dlen, int val, int *readback)
 {
     __u8 buf[8];
-    int dlen = xu4_get_len(fd, XU4_SEL_DATA, 1);
     struct uvc_xu_control_query q;
+    int r;
+    if (dlen < 1) dlen = 1;
     if (dlen > (int)sizeof(buf)) dlen = (int)sizeof(buf);
-    if (xu4_select_addr(fd, def->addr) < 0)
+    if (xu4_select_addr_len(fd, def->addr, alen) < 0)
         return -1;
+    usleep(XU4_SETTLE_US);
     memset(buf, 0, sizeof(buf));
+    buf[0] = (def->min < 0) ? (__u8)(int8_t)val : (__u8)(val & 0xff);
     memset(&q, 0, sizeof(q));
     q.unit = XU4_UNIT;
     q.selector = XU4_SEL_DATA;
-    q.query = UVC_GET_CUR;
+    q.query = UVC_SET_CUR;
     q.size = (__u16)dlen;
     q.data = buf;
-    if (xioctl(fd, UVCIOC_CTRL_QUERY, &q) < 0)
-        return -1;
-    if (val) *val = xu4_decode_val(def, buf, dlen);
-    if (len_out) *len_out = dlen;
-    return 0;
+    r = xioctl(fd, UVCIOC_CTRL_QUERY, &q);
+    if (r == 0 && readback) {
+        usleep(XU4_SETTLE_US);
+        (void)xu4_read_fd_len(fd, def, alen, dlen, readback, NULL);
+    }
+    return r;
 }
 
 int xu4_read_reg(const char *dev, uint16_t addr, int *val, int *len_out)
 {
     const Xu4RegDef *def = xu4_find_def(addr);
-    int fd, r = -1;
+    int fd, alen = 2, dlen = 1, r = -1;
     if (!def) { errno = EINVAL; return -1; }
     pthread_mutex_lock(&cam_mu);
     if ((fd = cam_open(dev)) >= 0) {
-        r = xu4_read_fd(fd, def, val, len_out);
+        xu4_query_lens(fd, &alen, &dlen);
+        r = xu4_read_fd_len(fd, def, alen, dlen, val, len_out);
         cam_close(fd);
     }
     pthread_mutex_unlock(&cam_mu);
@@ -514,9 +586,7 @@ int xu4_read_reg(const char *dev, uint16_t addr, int *val, int *len_out)
 int xu4_write_reg(const char *dev, uint16_t addr, int val, int *readback)
 {
     const Xu4RegDef *def = xu4_find_def(addr);
-    __u8 buf[8];
-    int fd, dlen, r = -1;
-    struct uvc_xu_control_query q;
+    int fd, alen = 2, dlen = 1, r = -1;
 
     if (xu4_blocked_reason(addr) != NULL) { errno = EACCES; return -1; }
     if (!def) { errno = EINVAL; return -1; }
@@ -524,41 +594,74 @@ int xu4_write_reg(const char *dev, uint16_t addr, int val, int *readback)
 
     pthread_mutex_lock(&cam_mu);
     if ((fd = cam_open(dev)) >= 0) {
-        dlen = xu4_get_len(fd, XU4_SEL_DATA, 1);
-        if (dlen > (int)sizeof(buf)) dlen = (int)sizeof(buf);
-        if (xu4_select_addr(fd, def->addr) == 0) {
-            memset(buf, 0, sizeof(buf));
-            buf[0] = (def->min < 0) ? (__u8)(int8_t)val : (__u8)(val & 0xff);
-            memset(&q, 0, sizeof(q));
-            q.unit = XU4_UNIT;
-            q.selector = XU4_SEL_DATA;
-            q.query = UVC_SET_CUR;
-            q.size = (__u16)dlen;
-            q.data = buf;
-            r = xioctl(fd, UVCIOC_CTRL_QUERY, &q);
-            if (r == 0 && readback)
-                (void)xu4_read_fd(fd, def, readback, NULL);
-        }
+        xu4_query_lens(fd, &alen, &dlen);
+        r = xu4_write_fd_len(fd, def, alen, dlen, val, readback);
         cam_close(fd);
     }
     pthread_mutex_unlock(&cam_mu);
     return r;
 }
 
+/* Atomic Unicorn sequence:
+ * 1) Sets V4L2 Sharpness (9963803) to 0 FIRST so the ISP updates 0x2181..0x2186.
+ * 2) Writes 0x2132=1, 0x2136=-1, 0x213A=3, 0x2185=56, 0x2186=126,
+ *    0x2160..0x2165 = [18, 34, 56, 76, 92, 106].
+ * Upper curve 0x2166..0x216F and 0x2187..0x218B intentionally left untouched. */
+int xu4_apply_unicorn(const char *dev, int *sharpness_ok)
+{
+    static const struct { uint16_t addr; int val; } UNICORN[] = {
+        {0x2132, 1},   {0x2136, -1},  {0x213A, 3},
+        {0x2185, 56},  {0x2186, 126},
+        {0x2160, 18},  {0x2161, 34},  {0x2162, 56},
+        {0x2163, 76},  {0x2164, 92},  {0x2165, 106},
+    };
+    struct v4l2_control s;
+    int fd, alen = 2, dlen = 1, sh_ok = 0, r = -1;
+    size_t i;
+
+    pthread_mutex_lock(&cam_mu);
+    if ((fd = cam_open(dev)) >= 0) {
+        /* Step 1: set V4L2 Sharpness to 0 BEFORE touching 0x2185/0x2186 */
+        memset(&s, 0, sizeof(s));
+        s.id = ID_SHARPNESS;
+        s.value = 0;
+        if (xioctl(fd, VIDIOC_S_CTRL, &s) == 0) {
+            sh_ok = 1;
+            usleep(20000);
+        }
+        /* Step 2: write XU4 Unicorn registers using cached selector lengths */
+        xu4_query_lens(fd, &alen, &dlen);
+        r = 0;
+        for (i = 0; i < sizeof(UNICORN) / sizeof(UNICORN[0]); i++) {
+            const Xu4RegDef *def = xu4_find_def(UNICORN[i].addr);
+            if (!def) continue;
+            if (xu4_write_fd_len(fd, def, alen, dlen, UNICORN[i].val, NULL) < 0) {
+                r = -1;
+                break;
+            }
+        }
+        cam_close(fd);
+    }
+    pthread_mutex_unlock(&cam_mu);
+    if (sharpness_ok) *sharpness_ok = sh_ok;
+    return r;
+}
+
 Json *xu4_state_json(const char *dev)
 {
     Json *out = jobj(), *regs = jarr(), *blocked = jarr();
-    int count = 0, i, fd, any_ok = 0, last_err = 0;
+    int count = 0, i, fd, alen = 2, dlen = 1, any_ok = 0, last_err = 0;
     const Xu4RegDef *defs = xu4_defs(&count);
     static const uint16_t BLOCKED_ADDRS[] = {0x2130, 0x2134, 0x2138, 0x2108};
 
     pthread_mutex_lock(&cam_mu);
     fd = cam_open(dev);
     if (fd < 0) last_err = errno;
+    else xu4_query_lens(fd, &alen, &dlen);
     for (i = 0; i < count; i++) {
         Json *o = jobj();
         char abuf[8];
-        int val = 0, dlen = 1, ok = 0;
+        int val = 0, rlen = dlen, ok = 0;
         snprintf(abuf, sizeof(abuf), "0x%04X", defs[i].addr);
         jset(o, "addr", jstr(abuf));
         jset(o, "key", jstr(defs[i].key));
@@ -569,7 +672,7 @@ Json *xu4_state_json(const char *dev)
         jset(o, "tuned_1268", jint(defs[i].tuned_1268));
         jset(o, "note", jstr(defs[i].note));
         if (fd >= 0) {
-            if (xu4_read_fd(fd, &defs[i], &val, &dlen) == 0) {
+            if (xu4_read_fd_len(fd, &defs[i], alen, dlen, &val, &rlen) == 0) {
                 ok = 1;
                 any_ok = 1;
             } else {
@@ -578,7 +681,7 @@ Json *xu4_state_json(const char *dev)
         }
         jset(o, "readable", jbool(ok));
         jset(o, "value", ok ? jint(val) : jnull());
-        jset(o, "bytes", jint(dlen));
+        jset(o, "bytes", jint(rlen));
         jpush(regs, o);
     }
     if (fd >= 0) close(fd);

@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include "camera.h"
+#include "gc200.h"
 #include "json.h"
 #include "util.h"
 
@@ -33,7 +34,7 @@
 #define malloc_trim(x) ((void)(x))           /* musl gives memory back by itself */
 #endif
 
-#define VERSION "0.3.1"
+#define VERSION "0.4.0"
 #define WEB_PORT 8796
 #define MAX_BODY 65536
 #define MAX_CONN 12
@@ -58,6 +59,12 @@ static double fps_cache_at;
 static int fps_cache_ok;
 static double fps_cache_val;
 static long long fps_cache_port;
+static double tel_cache_at;
+static char *tel_cache_json;
+#define TEL_CACHE_TTL 1.0
+#define MOONRAKER_PORT 7125
+#define PRESET_DIFFUSED "Chamber - 60Hz - Diffused"
+#define PRESET_UNI "Chamber - 60Hz - Uni"
 
 static double mono(void)
 {
@@ -143,6 +150,52 @@ static int valid_host(const char *s)
     return 1;
 }
 
+static void seed_preset_if_missing(Json *profiles, const char *name, const char *json_vals)
+{
+    Json *v;
+    if (jget(profiles, name) || profiles->len >= MAX_PROFILES) return;
+    v = json_parse(json_vals, strlen(json_vals), NULL, 0);
+    if (v) jset(profiles, name, v);
+}
+
+static void seed_default_presets(Json *profiles)
+{
+    /* Cosmic's suggested default for stock 1226 + 0.80 mm thin-wall LED diffuser (Burnt 0.0% / Black 1.0%):
+     * 60 Hz (9963800=2), Exp Manual (10094849=1), Exp 167 / 16.7 ms (10094850=167), Auto Prio off (10094851=0),
+     * WB Manual (9963788=0), WB 4800 K (9963802=4800), Bri 120 (9963776), Con 30 (9963777), Sat 80 (9963778),
+     * Hue 0 (9963779), Gamma 135 (9963792), Sharpness 0 (9963803), Backlight Comp 1 (9963804). */
+    seed_preset_if_missing(profiles, PRESET_DIFFUSED,
+        "{\"9963800\":2,\"10094849\":1,\"10094850\":167,\"10094851\":0,"
+        "\"9963788\":0,\"9963802\":4800,\"9963776\":120,\"9963777\":30,"
+        "\"9963778\":80,\"9963779\":0,\"9963792\":135,\"9963803\":0,\"9963804\":1}");
+    /* Undiffused reference preset: Exposure 83 (8.3 ms), Brightness 135. */
+    seed_preset_if_missing(profiles, PRESET_UNI,
+        "{\"9963800\":2,\"10094849\":1,\"10094850\":83,\"10094851\":0,"
+        "\"9963788\":0,\"9963802\":4800,\"9963776\":135,\"9963777\":30,"
+        "\"9963778\":80,\"9963779\":0,\"9963792\":135,\"9963803\":0,\"9963804\":1}");
+}
+
+static Json *clean_overlays(const Json *in)
+{
+    static const struct { const char *k; int def; } KEYS[] = {
+        {"telemetry_hud", 0},
+        {"nozzle_pip", 0},
+        {"safe_zones", 0},
+        {"clipping_heatmap", 0},
+        {"bed_mesh_ghost", 0},
+        {"model_ghost", 0},
+        {"watermark", 1},
+        {"gc200_accel", 1},
+    };
+    Json *out = jobj();
+    size_t i;
+    for (i = 0; i < sizeof(KEYS) / sizeof(KEYS[0]); i++) {
+        const Json *x = (in && in->t == J_OBJ) ? jget(in, KEYS[i].k) : NULL;
+        jset(out, KEYS[i].k, jbool(x ? jtruthy(x) : KEYS[i].def));
+    }
+    return out;
+}
+
 static void cfg_load(void)
 {
     size_t n = 0, k;
@@ -170,7 +223,10 @@ static void cfg_load(void)
             Json *v = valid_name(p->keys[k]) ? clean_values(p->items[k]) : NULL;
             if (v) jset(profiles, p->keys[k], v);
         }
+    seed_default_presets(profiles);
     s = j && j->t == J_OBJ ? jstr_or(j, "active", "") : "";
+    if (!jget(profiles, s) && jget(profiles, PRESET_DIFFUSED))
+        s = PRESET_DIFFUSED;
     jset(CFG, "active", jstr(jget(profiles, s) ? s : ""));
     jset(CFG, "profiles", profiles);
     p = j && j->t == J_OBJ ? jget(j, "views") : NULL;
@@ -199,6 +255,8 @@ static void cfg_load(void)
     port = 0;
     if (j && j->t == J_OBJ && (p = jget(j, "touch_max_y")) && (jto_int(p, &port) || !valid_touch_max(port))) port = 0;
     jset(CFG, "touch_max_y", jint(port));
+    p = j && j->t == J_OBJ ? jget(j, "overlays") : NULL;
+    jset(CFG, "overlays", clean_overlays(p));
     json_free(j);
 }
 
@@ -363,6 +421,7 @@ static void reply_state(int fd, Json *errors)
     jset(j, "screen_touch", jbool(jtruthy(jget(CFG, "screen_touch"))));
     pthread_mutex_unlock(&mu);
     jset(j, "screen_touch_available", jbool(touch_available()));
+    jset(j, "gc200", gc200_status_json());
     if (errors) jset(j, "errors", errors);
     free(c);
     reply_json(fd, 200, j);
@@ -448,6 +507,154 @@ static void reply_fps(int fd)
     else
         jset(out, "fps", jnull());
     reply_json(fd, 200, out);
+}
+
+/* ------------------------------------------------------------------ Moonraker telemetry proxy (Beta 3 Pro fan RPM) */
+
+static void copy_num_field(Json *dst, const char *dk, const Json *src, const char *sk)
+{
+    const Json *v = (src && src->t == J_OBJ) ? jget(src, sk) : NULL;
+    double d;
+    if (!v || v->t == J_NULL) return;
+    if (v->t == J_INT) jset(dst, dk, jint(v->i));
+    else if (v->t == J_DBL && isfinite(v->d)) jset(dst, dk, jdbl(v->d));
+    else if (jto_double(v, &d) == 0 && isfinite(d)) jset(dst, dk, jdbl(d));
+}
+
+static void add_fan_entry(Json *arr, const Json *status, const char *obj_key, const char *label)
+{
+    const Json *fo = jget(status, obj_key);
+    Json *e;
+    if (!fo || fo->t != J_OBJ) return;
+    e = jobj();
+    jset(e, "key", jstr(obj_key));
+    jset(e, "label", jstr(label));
+    jset(e, "speed", jnull());
+    jset(e, "rpm", jnull());
+    copy_num_field(e, "speed", fo, "speed");
+    copy_num_field(e, "rpm", fo, "rpm");
+    jpush(arr, e);
+}
+
+static void reply_telemetry(int fd)
+{
+    double now = mono();
+    char *cached = NULL;
+    pthread_mutex_lock(&mu);
+    if (tel_cache_json && tel_cache_at > 0 && (now - tel_cache_at) < TEL_CACHE_TTL)
+        cached = xstrdup(tel_cache_json);
+    pthread_mutex_unlock(&mu);
+    if (cached) {
+        reply(fd, 200, "application/json; charset=utf-8", cached, strlen(cached));
+        free(cached);
+        return;
+    }
+
+    {
+        HttpResp r;
+        Json *out = jobj();
+        char url[768];
+        const char *q =
+            "extruder&extruder1&extruder2&extruder3"
+            "&heater_bed&heater_generic%20chamber_heater&temperature_sensor%20chamber"
+            "&fan&fanM106&fan_generic%20pcb_fan&fan_generic%20heat_ctl_fan"
+            "&fan_generic%20chamber_fan&fan_generic%20chamber_loop_fan"
+            "&fan_generic%20chamber_cool_fan&fan_generic%20chamber_heat_fan"
+            "&print_stats&display_status&virtual_sdcard&toolhead";
+        snprintf(url, sizeof(url), "http://127.0.0.1:%d/printer/objects/query?%s", MOONRAKER_PORT, q);
+
+        jset(out, "ok", jbool(0));
+        if (http_request("GET", url, "Accept: application/json\r\n", NULL, 0, 2, 131072, &r) == 0) {
+            if (r.status == 200 && r.len > 0 && r.len <= 131072) {
+                Json *j = json_parse(r.body, r.len, NULL, 0);
+                const Json *res = j ? jget(j, "result") : NULL;
+                const Json *st = res ? jget(res, "status") : NULL;
+                if (st && st->t == J_OBJ) {
+                    const Json *th = jget(st, "toolhead");
+                    const Json *ps = jget(st, "print_stats");
+                    const Json *ds = jget(st, "display_status");
+                    const Json *vs = jget(st, "virtual_sdcard");
+                    const Json *info = ps ? jget(ps, "info") : NULL;
+                    const Json *hb = jget(st, "heater_bed");
+                    const Json *ch = jget(st, "heater_generic chamber_heater");
+                    const Json *cs = jget(st, "temperature_sensor chamber");
+                    const char *active_ext = th ? jstr_or(th, "extruder", "extruder") : "extruder";
+                    const Json *ext = jget(st, active_ext);
+                    Json *temps = jobj(), *fans = jarr(), *job = jobj();
+                    double prog = 0.0, pdur = 0.0, eta = -1.0;
+                    const Json *jv;
+
+                    if (!ext) ext = jget(st, "extruder");
+                    jset(out, "ok", jbool(1));
+                    jset(out, "active_tool", jstr(active_ext));
+
+                    {
+                        Json *nt = jobj(), *bt = jobj(), *ct = jobj();
+                        copy_num_field(nt, "temp", ext, "temperature");
+                        copy_num_field(nt, "target", ext, "target");
+                        jset(temps, "nozzle", nt);
+
+                        copy_num_field(bt, "temp", hb, "temperature");
+                        copy_num_field(bt, "target", hb, "target");
+                        jset(temps, "bed", bt);
+
+                        if (ch) {
+                            copy_num_field(ct, "temp", ch, "temperature");
+                            copy_num_field(ct, "target", ch, "target");
+                        } else if (cs) {
+                            copy_num_field(ct, "temp", cs, "temperature");
+                        }
+                        jset(temps, "chamber", ct);
+                    }
+                    jset(out, "temps", temps);
+
+                    add_fan_entry(fans, st, "fanM106", "Part");
+                    if (!jget(st, "fanM106")) add_fan_entry(fans, st, "fan", "Part");
+                    add_fan_entry(fans, st, "fan_generic pcb_fan", "PCB");
+                    add_fan_entry(fans, st, "fan_generic heat_ctl_fan", "PSU");
+                    add_fan_entry(fans, st, "fan_generic chamber_fan", "Chamber");
+                    add_fan_entry(fans, st, "fan_generic chamber_loop_fan", "Loop");
+                    add_fan_entry(fans, st, "fan_generic chamber_cool_fan", "Cool");
+                    add_fan_entry(fans, st, "fan_generic chamber_heat_fan", "Heat");
+                    jset(out, "fans", fans);
+
+                    jset(job, "state", jstr(ps ? jstr_or(ps, "state", "standby") : "standby"));
+                    jset(job, "filename", jstr(ps ? jstr_or(ps, "filename", "") : ""));
+                    if (vs && (jv = jget(vs, "progress")) && jto_double(jv, &prog) == 0 && isfinite(prog))
+                        jset(job, "progress", jdbl(fmin(1.0, fmax(0.0, prog))));
+                    else if (ds && (jv = jget(ds, "progress")) && jto_double(jv, &prog) == 0 && isfinite(prog))
+                        jset(job, "progress", jdbl(fmin(1.0, fmax(0.0, prog))));
+                    else
+                        jset(job, "progress", jdbl(0.0));
+
+                    copy_num_field(job, "print_duration", ps, "print_duration");
+                    copy_num_field(job, "current_layer", info, "current_layer");
+                    copy_num_field(job, "total_layer", info, "total_layer");
+                    if (ps && (jv = jget(ps, "print_duration")) && jto_double(jv, &pdur) == 0 && prog > 0.02 && prog < 1.0 && pdur > 5.0)
+                        eta = pdur * (1.0 - prog) / prog;
+                    jset(job, "eta_s", eta >= 0.0 ? jdbl(eta) : jnull());
+                    jset(out, "job", job);
+                }
+                json_free(j);
+            }
+            http_resp_free(&r);
+        } else {
+            jset(out, "error", jstr("moonraker unavailable"));
+        }
+
+        {
+            size_t n = 0;
+            char *txt = json_dump(out, -1, 0, &n);
+            pthread_mutex_lock(&mu);
+            free(tel_cache_json);
+            tel_cache_json = xstrdup(txt);
+            tel_cache_at = mono();
+            pthread_mutex_unlock(&mu);
+            reply(fd, 200, "application/json; charset=utf-8", txt, n);
+            free(txt);
+            json_free(out);
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ read-only framebuffer mirror */
@@ -1173,6 +1380,43 @@ static void post(Req *q)
         json_free(j);
         return;
     }
+    if (!strcmp(p, "/api/xu4/unicorn")) {
+        int sh_ok = 0;
+        json_free(j);
+        if (xu4_apply_unicorn(DEV, &sh_ok) < 0) {
+            int err = errno;
+            reply_err(q->fd, err == ENOENT || err == ENODEV ? 503 : 502, strerror(err));
+            return;
+        }
+        {
+            Json *out = xu4_state_json(DEV);
+            jset(out, "ok", jbool(1));
+            jset(out, "sharpness_zeroed", jbool(sh_ok));
+            reply_json(q->fd, 200, out);
+        }
+        return;
+    }
+    if (!strcmp(p, "/api/gc200/bench")) {
+        json_free(j);
+        reply_json(q->fd, 200, gc200_bench_json());
+        return;
+    }
+    if (!strcmp(p, "/api/gc200")) {
+        const Json *je = jget(j, "enabled");
+        if (je) {
+            int en = jtruthy(je);
+            gc200_set_enabled(en);
+            pthread_mutex_lock(&mu);
+            if (!jget(CFG, "overlays") || jget(CFG, "overlays")->t != J_OBJ)
+                jset(CFG, "overlays", clean_overlays(NULL));
+            jset(jget(CFG, "overlays"), "gc200_accel", jbool(en));
+            (void)cfg_save();
+            pthread_mutex_unlock(&mu);
+        }
+        json_free(j);
+        reply_json(q->fd, 200, gc200_status_json());
+        return;
+    }
     if (!strcmp(p, "/api/xu4")) {
         const Json *ja = jget(j, "addr"), *jv = jget(j, "value");
         const Xu4RegDef *def;
@@ -1310,6 +1554,11 @@ static void post(Req *q)
         if ((x = jget(j, "touch_flip_y"))) jset(CFG, "touch_flip_y", jbool(jtruthy(x)));
         if ((x = jget(j, "touch_max_x")) && !jto_int(x, &port) && valid_touch_max(port)) jset(CFG, "touch_max_x", jint(port));
         if ((x = jget(j, "touch_max_y")) && !jto_int(x, &port) && valid_touch_max(port)) jset(CFG, "touch_max_y", jint(port));
+        if ((x = jget(j, "overlays")) && x->t == J_OBJ) {
+            Json *ov = clean_overlays(x);
+            jset(CFG, "overlays", ov);
+            gc200_set_enabled(jtruthy(jget(ov, "gc200_accel")));
+        }
         if ((x = jget(j, "screen_touch"))) jset(CFG, "screen_touch", jbool(jtruthy(x)));
         if (cfg_save()) bad = 2;
         if (x && !jtruthy(x)) { pthread_mutex_unlock(&mu); touch_release_if_active(); }
@@ -1357,6 +1606,8 @@ static void handle(Req *q)
         } else if (!strcmp(q->path, "/screen/frame")) reply_screen_frame(q->fd, parse_screen_rot(qs));
         else if (!strcmp(q->path, "/screen/status")) reply_screen_status(q->fd);
         else if (!strcmp(q->path, "/api/fps")) reply_fps(q->fd);
+        else if (!strcmp(q->path, "/api/telemetry")) reply_telemetry(q->fd);
+        else if (!strcmp(q->path, "/api/gc200")) reply_json(q->fd, 200, gc200_status_json());
         else if (!strcmp(q->path, "/api/xu4")) reply_json(q->fd, 200, xu4_state_json(DEV));
         else if (!strcmp(q->path, "/api/state")) reply_state(q->fd, NULL);
         else if (!strcmp(q->path, "/api/light")) light(q->fd, NULL);
@@ -1464,6 +1715,11 @@ int main(int argc, char **argv)
     mkdir_p(data, 0755);
     log_open("/tmp/oc-camera-tuner.log");
     cfg_load();
+    {
+        const Json *ov = jget(CFG, "overlays");
+        const Json *ga = ov ? jget(ov, "gc200_accel") : NULL;
+        gc200_init(ga ? jtruthy(ga) : 1);
+    }
 
     ls = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));

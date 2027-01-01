@@ -176,7 +176,7 @@ controls:"Regolazioni",other:"Altro",port:"Porta dello stream",import:"Importa p
 soc:"SoC",tunneled:"Tunneled",cam_ok:"Camera collegata",cam_no:"Camera assente",
 apply:"Applica",active:"attivo",del:"Elimina",exp:"Esporta",noprof:"Nessun profilo. Regola l'immagine, scrivi un nome e salva: finché non salvi, dopo un riavvio la camera torna com'era.",
 dirty:n=>"Valori diversi dal profilo attivo: "+n+". Salva per tenerli.",clean:"La camera è uguale al profilo attivo.",
-p_sharp:"Fissa e nitida",p_dark:"Pezzi scuri",p_auto:"Tutto automatico",p_def:"Valori di fabbrica",
+p_diffused:"60Hz Diffused (Consigliato)",p_uni:"60Hz Uni (Rif.)",p_sharp:"Fissa e nitida",p_dark:"Pezzi scuri",p_auto:"Tutto automatico",p_def:"Valori di fabbrica",
 burn:"Bruciato",darkp:"Nero",a_burn:"Zone bruciate: abbassa l'esposizione, poi la luminosità.",a_dark:"Immagine buia: alza l'esposizione, poi gamma o luminosità.",a_ok:"Luce equilibrata.",a_no:"Non riesco a leggere una foto dallo stream.",
 off_wb:"Lo decide il bianco automatico",off_ex:"Lo decide l'esposizione automatica",off:"Lo decide la modalità automatica",
 h_mains:"Italia ed Europa: 50 Hz. Con quello sbagliato la luce di casa fa le bande.",
@@ -204,7 +204,7 @@ controls:"Controls",other:"Other",port:"Stream port",import:"Import profile",
 soc:"SoC",tunneled:"Tunneled",cam_ok:"Camera connected",cam_no:"Camera missing",
 apply:"Apply",active:"active",del:"Delete",exp:"Export",noprof:"No profiles. Adjust the picture, type a name and save: until you save, a reboot brings the camera back to what it was.",
 dirty:n=>"Values that differ from the active profile: "+n+". Save to keep them.",clean:"The camera matches the active profile.",
-p_sharp:"Fixed and sharp",p_dark:"Dark parts",p_auto:"All automatic",p_def:"Factory values",
+p_diffused:"60Hz Diffused (Suggested)",p_uni:"60Hz Uni (Ref)",p_sharp:"Fixed and sharp",p_dark:"Dark parts",p_auto:"All automatic",p_def:"Factory values",
 burn:"Burnt",darkp:"Black",a_burn:"Burnt areas: lower the exposure, then the brightness.",a_dark:"Dark picture: raise the exposure, then gamma or brightness.",a_ok:"Balanced light.",a_no:"Cannot read a photo from the stream.",
 off_wb:"Set by automatic white balance",off_ex:"Set by automatic exposure",off:"Set by the automatic mode",
 h_mains:"Europe: 50 Hz. USA: 60 Hz. With the wrong one, room lights make bands.",
@@ -317,11 +317,13 @@ function render(){
   $("reapply").checked=S.config.reapply;if(document.activeElement!==$("port"))$("port").value=S.config.camera_port;
   $("b_peek").disabled=!prof()||!S.camera;$("b_stock").disabled=!S.camera;viewsUI();lampUI();$("f_save").querySelector("button").disabled=!S.camera;
   const pr=$("presets");pr.textContent="";
-  for(const k of["p_sharp","p_dark","p_auto","p_def"]){const x=el("button",{textContent:t(k),disabled:!S.camera});x.onclick=()=>k==="p_def"?act("/api/reset",{}):act("/api/set",{controls:preset(k)});pr.append(x)}
+  for(const k of["p_diffused","p_uni","p_sharp","p_dark","p_auto","p_def"]){const x=el("button",{textContent:t(k),disabled:!S.camera});x.onclick=()=>k==="p_def"?act("/api/reset",{}):act("/api/set",{controls:preset(k)});pr.append(x)}
   $("nocam").textContent=t("nostream");screenUI()}
 /* starting values measured by CosmicHarbor on the Creator camera (05a3:9230); the mains setting is never touched */
 function preset(k){
   const h=half(),P={
+  p_diffused:{[MAINS]:2,[EXPA]:1,[EXP]:167,[PRIO]:0,[WBA]:0,[WBT]:4800,9963776:120,9963777:30,9963778:80,9963779:0,9963792:135,9963803:0,9963804:1},
+  p_uni:{[MAINS]:2,[EXPA]:1,[EXP]:83,[PRIO]:0,[WBA]:0,[WBT]:4800,9963776:135,9963777:30,9963778:80,9963779:0,9963792:135,9963803:0,9963804:1},
   p_sharp:{9963776:148,9963777:33,9963778:65,9963779:0,[WBA]:1,9963792:138,9963803:4,9963804:1,[EXPA]:1,[EXP]:Math.round(h),[PRIO]:0},
   p_dark:{9963776:162,9963777:36,9963778:60,9963779:0,[WBA]:1,9963792:148,9963803:4,9963804:2,[EXPA]:1,[EXP]:Math.round(h*2),[PRIO]:0},
   p_auto:{[WBA]:1,[EXPA]:3,[PRIO]:1}}[k];
@@ -453,12 +455,12 @@ $("xu4_read").onclick=xu4Load;
 $("xu4_unlock").onchange=xu4Render;
 $("xu4_unicorn").onclick=async()=>{
   if(!xu4Data||!$("xu4_unlock").checked)return;
-  const U=[["0x2132",1],["0x2136",-1],["0x213A",3],["0x2185",56],["0x2186",126],
-           ["0x2160",18],["0x2161",34],["0x2162",56],["0x2163",76],["0x2164",92],["0x2165",106]];
-  for(const[addr,val]of U){
-    try{xu4Data=await api("/api/xu4",{addr,value:val})}
-    catch(e){toast(e.message,1);return}}
-  toast(t("xu4_saved"));xu4Render()};
+  try{
+    xu4Data=await api("/api/xu4/unicorn",{});
+    toast(t("xu4_saved"));
+    xu4Render();
+    refresh(1);
+  }catch(e){toast(e.message,1)}};
 $("xu4_clean").onclick=async()=>{
   if(!xu4Data||!$("xu4_unlock").checked)return;
   for(const[addr,val]of[["0x2185",56],["0x2186",126]]){

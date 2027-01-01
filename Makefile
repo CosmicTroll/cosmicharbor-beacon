@@ -15,7 +15,7 @@ CFLAGS  ?= -Os -std=gnu99 -Wall -Wextra -ffunction-sections -fdata-sections -pth
 LDFLAGS ?= -static -Wl,--gc-sections -pthread
 
 TARGET  := scripts/oc-camera-tuner
-SRC     := src/main.c src/camera.c src/json.c src/util.c
+SRC     := src/main.c src/camera.c src/gc200.c src/json.c src/util.c
 
 all: $(TARGET)
 
@@ -34,4 +34,10 @@ zig:
 clean:
 	rm -f $(TARGET)
 
-.PHONY: all zig clean
+# Native host build (for syntax checks and local testing without cross-compiler)
+host: $(SRC) $(wildcard src/*.h)
+	gcc -Os -std=gnu99 -Wall -Wextra -pthread -o scripts/oc-camera-tuner-host $(SRC) -lm
+	chmod 755 scripts/oc-camera-tuner-host
+	@ls -l scripts/oc-camera-tuner-host
+
+.PHONY: all zig host clean

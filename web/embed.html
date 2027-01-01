@@ -2,122 +2,283 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OC Camera Tuner — Embed</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Camera Tuner — Embed (1:2)</title>
 <style>
-:root{--bg:#12151a;--card:#1b2028;--in:#11151b;--line:#2a313c;--txt:#e6e9ee;--mut:#97a1b1;--acc:#ff7a1a;--ok:#2ecc71;--warn:#f1c40f;--bad:#ff6b5b}
-*{box-sizing:border-box}
+:root{
+  --bg:#101419;--card:#181e26;--card2:#1e2630;--in:#0f1318;--line:#2a323e;
+  --txt:#e8ecf2;--mut:#95a0b2;--acc:#ff7a1a;--ok:#2ecc71;--warn:#f1c40f;--bad:#ff6b5b;
+  --tap:36px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
-body{margin:0;padding:8px;background:var(--bg);color:var(--txt);font:12.5px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-.wrap{display:flex;flex-direction:column;gap:8px;max-width:640px;margin:auto}
-.tabs{display:inline-flex;align-self:flex-start;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:2px;gap:2px}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:12.5px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden}
+.shell{display:flex;flex-direction:column;height:100vh;height:100dvh;max-width:720px;margin:0 auto;padding:6px;gap:6px}
+.topbar{display:flex;align-items:center;gap:6px;flex:none}
+.tabs{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:2px;gap:2px}
 .tab{border:0;background:transparent;color:var(--mut);font-size:11.5px;font-weight:600;padding:4px 12px;border-radius:999px;cursor:pointer;line-height:1.2}
-.tab:hover:not(.active){color:var(--txt)}
-.tab.active{background:var(--acc);color:#12151a}
-.pane{display:flex;flex-direction:column;gap:8px}
-#view{position:relative;aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden;border:1px solid var(--line);touch-action:pan-y;user-select:none}
-#view.z{touch-action:none;cursor:grab}
-#view.z.drag{cursor:grabbing}
-#cam{width:100%;height:100%;object-fit:contain;display:block;transform-origin:0 0;-webkit-user-drag:none;user-select:none}
-#zbadge{position:absolute;right:7px;top:7px;padding:1px 7px;border-radius:999px;background:#12151acc;border:1px solid var(--line);color:var(--txt);font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;cursor:pointer;z-index:2}
-#zbadge:hover{border-color:var(--acc);color:var(--acc)}
-#nocam{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:12px;color:var(--mut);font-size:12px;background:#000c}
-#dot,#sdot{position:absolute;left:7px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--mut);box-shadow:0 0 0 2px #0009}
-#dot.ok,#sdot.ok{background:var(--ok)}#dot.bad,#sdot.bad{background:var(--bad)}
-#fps{position:absolute;right:7px;bottom:7px;padding:1px 6px;border-radius:999px;background:#000b;border:1px solid #ffffff26;color:#e6e9ee;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;pointer-events:none}
-#sview{position:relative;aspect-ratio:5/3;background:#000;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
-#sview.touch-on{border-color:var(--acc);touch-action:none}
-#scr{width:100%;height:100%;object-fit:contain;display:block;-webkit-user-drag:none;user-select:none}
-#sview.touch-on #scr{touch-action:none;cursor:crosshair}
-#noscr{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:12px;color:var(--mut);font-size:12px;background:#000c}
-#smode{position:absolute;right:27%;top:7px;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:600;background:#12151acc;color:var(--mut);border:1px solid var(--line);pointer-events:none}
-#smode.on{color:#12151a;background:var(--acc);border-color:var(--acc)}
-.bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.stitle{color:var(--mut);font-size:11.5px;margin-right:auto}
-select,button,a.btn{font:inherit;color:var(--txt);background:#232a35;border:1px solid var(--line);border-radius:6px;padding:4px 8px;text-decoration:none;white-space:nowrap}
-select{background:var(--in);flex:1;min-width:110px;max-width:100%}
+.tab.active{background:var(--acc);color:#111}
+.sp{flex:1}
+.pill{padding:2px 7px;border-radius:999px;background:var(--card);border:1px solid var(--line);font:10.5px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mut)}
+.pill.ok{border-color:#2ecc7166;color:var(--ok)}
+.pill.warn{border-color:#f1c40f66;color:var(--warn)}
+a.btn,button,select{font:inherit;color:var(--txt);background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:5px 8px;text-decoration:none;white-space:nowrap}
 button{cursor:pointer}
 button:hover:not(:disabled),a.btn:hover{border-color:var(--acc)}
 button:disabled,select:disabled{opacity:.45;cursor:default}
 button.on{border-color:var(--acc);color:var(--acc)}
-button.active{background:var(--acc);border-color:var(--acc);color:#12151a;font-weight:600}
-.tab:hover{border-color:transparent}
-a.btn{color:var(--mut);font-size:11.5px;display:inline-flex;align-items:center;gap:4px}
-a.btn:hover{color:var(--txt)}
-:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button.pri{background:var(--acc);border-color:var(--acc);color:#111;font-weight:700}
+select{background:var(--in);min-width:0;flex:1}
+a.btn{font-size:11px;color:var(--mut);padding:4px 7px}
+
+/* 1:2 card layout: top half pinned live feed, bottom half scrollable 3-page panel */
+.pane-cam{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}
+.top-half{flex:0 0 46%;min-height:150px;display:flex;flex-direction:column}
+#view{position:relative;flex:1;min-height:0;background:#000;border-radius:8px;overflow:hidden;border:1px solid var(--line);touch-action:pan-y;user-select:none}
+#view.z{touch-action:none;cursor:grab}
+#view.z.drag{cursor:grabbing}
+#cam{width:100%;height:100%;object-fit:contain;display:block;transform-origin:0 0;-webkit-user-drag:none;user-select:none}
+#ov_canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+#ov_guides{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+#ov_hud{position:absolute;left:7px;bottom:7px;padding:4px 7px;border-radius:6px;background:#000000b8;border:1px solid #ffffff22;color:#f0f4f8;font:10.5px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none;z-index:4;max-width:74%;white-space:pre-line}
+#ov_mark{position:absolute;right:8px;top:30px;opacity:.55;pointer-events:none;z-index:4;display:flex;align-items:center;gap:4px;font:600 9.5px/1 system-ui,sans-serif;letter-spacing:.08em;color:#fff;text-shadow:0 1px 3px #000}
+#pip{position:absolute;right:7px;top:7px;width:30%;aspect-ratio:16/9;background:#000;border:1px solid var(--acc);border-radius:5px;overflow:hidden;z-index:4;pointer-events:none;box-shadow:0 2px 8px #000a}
+#pip_c{width:100%;height:100%;display:block}
+#dot,#sdot{position:absolute;left:7px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--mut);box-shadow:0 0 0 2px #0009;z-index:5}
+#dot.ok,#sdot.ok{background:var(--ok)}#dot.bad,#sdot.bad{background:var(--bad)}
+#zbadge{position:absolute;left:22px;top:5px;padding:1px 6px;border-radius:999px;background:#101419cc;border:1px solid var(--line);color:var(--txt);font:10.5px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer;z-index:5}
+#fps{position:absolute;right:7px;bottom:7px;padding:1px 6px;border-radius:999px;background:#000c;border:1px solid #ffffff26;color:#e8ecf2;font:10.5px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none;z-index:5}
+#nocam{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:12px;color:var(--mut);font-size:12px;background:#000c;z-index:6}
+
+.bottom-half{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}
+.subtabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;flex:none}
+.subtab{min-height:32px;font-size:11.5px;font-weight:600;border-radius:7px;background:var(--card);color:var(--mut);border:1px solid var(--line);padding:4px 6px}
+.subtab.active{background:var(--card2);border-color:var(--acc);color:var(--txt)}
+.scroll{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding-bottom:6px;scrollbar-width:thin}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:7px}
+.row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.zoom-row{display:grid;grid-template-columns:auto repeat(3,1fr) auto;gap:5px;align-items:center}
+.zoom-row .lbl{font-size:11px;color:var(--mut);font-weight:600;padding-right:2px}
+.zbtn{min-height:30px;padding:3px 6px;font-size:11.5px;font-weight:600}
+.zbtn.on{background:var(--acc);border-color:var(--acc);color:#111}
 .ctl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:center}
-.ctl label{color:var(--mut);font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ctl .v{display:flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-size:11.5px;color:var(--txt)}
-.ctl input[type=range]{grid-column:1/-1;width:100%;margin:0;padding:0;accent-color:var(--acc);height:18px;background:none;border:0}
+.ctl label{color:var(--mut);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctl .v{display:flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-size:11.5px}
+.ctl input[type=range]{grid-column:1/-1;width:100%;margin:0;padding:0;accent-color:var(--acc);height:22px;background:none;border:0}
 .ctl.off label,.ctl.off input,.ctl.off .val{opacity:.45}
-.mini{padding:2px 6px;font-size:11px;border-radius:5px}
-.lamp{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.lamp .lbl{font-size:11.5px;color:var(--mut);margin-right:auto}
-.lamp button{padding:3px 7px;font-size:11.5px}
-.lamp button.pri{background:var(--acc);border-color:var(--acc);color:#111;font-weight:600}
-#toast{position:fixed;bottom:8px;left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--acc);padding:5px 10px;border-radius:6px;font-size:11.5px;max-width:92vw;z-index:5}
+.mini{padding:2px 6px;font-size:10.5px;border-radius:5px}
+
+/* Telemetry grid */
+.tgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.tile{background:var(--in);border:1px solid var(--line);border-radius:6px;padding:6px 7px}
+.tile .k{font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.tile .v{font:700 13.5px/1.25 ui-monospace,SFMono-Regular,Menlo,monospace;margin-top:2px}
+.tile .s{font-size:10px;color:var(--mut)}
+.pbar{height:6px;border-radius:999px;background:var(--in);overflow:hidden;border:1px solid var(--line)}
+.pbar>i{display:block;height:100%;background:var(--acc);width:0%;transition:width .3s}
+.fgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:4px 8px}
+.frow{display:flex;justify-content:space-between;align-items:center;font-size:11px;padding:3px 6px;border-radius:5px;background:var(--in);border:1px solid var(--line)}
+.frow b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600}
+
+/* Toggle switches */
+.tog{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:30px;padding:3px 0;border-top:1px solid #ffffff0e}
+.tog:first-child{border-top:0}
+.tog span{font-size:12px}
+.tog small{display:block;font-size:10px;color:var(--mut)}
+.tog input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc);flex:none}
+
+/* Screen tab */
+.pane-scr{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}
+#sview{position:relative;flex:1;min-height:0;background:#000;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
+#sview.touch-on{border-color:var(--acc);touch-action:none}
+#scr{width:100%;height:100%;object-fit:contain;display:block;-webkit-user-drag:none;user-select:none}
+#noscr{position:absolute;inset:0;display:grid;place-items:center;color:var(--mut);background:#000c}
+#smode{position:absolute;right:7px;top:7px;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:600;background:#101419cc;color:var(--mut);border:1px solid var(--line)}
+#smode.on{color:#111;background:var(--acc);border-color:var(--acc)}
+
+#toast{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);background:var(--card2);border:1px solid var(--acc);padding:5px 11px;border-radius:6px;font-size:11.5px;max-width:92vw;z-index:20}
 #toast.err{border-color:var(--bad)}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="tabs" role="tablist">
-    <button type="button" class="tab active" id="tab_cam" role="tab" aria-selected="true" aria-controls="pane_cam" data-t="tabCam"></button>
-    <button type="button" class="tab" id="tab_scr" role="tab" aria-selected="false" aria-controls="pane_scr" data-t="tabScr"></button>
+<div class="shell">
+  <div class="topbar">
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab active" id="tab_cam" role="tab" aria-selected="true">Camera</button>
+      <button type="button" class="tab" id="tab_scr" role="tab" aria-selected="false">Screen</button>
+    </div>
+    <span class="sp"></span>
+    <span class="pill" id="gc_pill" hidden>GC200</span>
+    <a class="btn" href="/" target="_blank" rel="noopener">Full ↗</a>
   </div>
-  <div class="pane" id="pane_cam" role="tabpanel">
-    <div id="view">
-      <img id="cam" alt="" draggable="false">
-      <span id="dot"></span>
-      <button type="button" id="zbadge" hidden></button>
-      <span id="fps" hidden></span>
-      <div id="nocam" hidden></div>
-    </div>
-    <div class="bar">
-      <select id="prof" data-a="profile" disabled></select>
-      <a class="btn" id="full" href="/" target="_blank" rel="noopener"><span data-t="open"></span> ↗</a>
-    </div>
-    <div class="card" id="ctls" hidden>
-      <div class="ctl" id="row_exp" hidden>
-        <label for="s_exp" data-t="exp"></label>
-        <div class="v"><span class="val" id="v_exp"></span><button type="button" class="mini" id="b_expa"></button></div>
-        <input type="range" id="s_exp">
+
+  <!-- CAMERA PANE (1:2 layout) -->
+  <div class="pane-cam" id="pane_cam">
+    <div class="top-half">
+      <div id="view">
+        <img id="cam" alt="" draggable="false">
+        <canvas id="ov_canvas"></canvas>
+        <svg id="ov_guides" viewBox="0 0 160 90" preserveAspectRatio="xMidYMid meet" hidden>
+          <!-- Fluidd 16:9 outer safe zone -->
+          <rect x="3" y="3" width="154" height="84" fill="none" stroke="#95a0b2" stroke-opacity=".55" stroke-width=".6" stroke-dasharray="2.5 2"/>
+          <!-- TikTok 9:16 vertical crop guide (center 50.6 wide) -->
+          <rect x="54.7" y="1" width="50.6" height="88" fill="none" stroke="#ff7a1a" stroke-opacity=".85" stroke-width=".8" stroke-dasharray="3 2"/>
+          <text x="56.5" y="6.5" fill="#ff7a1a" font-size="3.6" font-family="ui-monospace,monospace">9:16</text>
+          <!-- Green optimal cam-view print zone (front-left of center) -->
+          <rect x="28" y="38" width="44" height="32" rx="2" fill="#2ecc711a" stroke="#2ecc71" stroke-opacity=".85" stroke-width=".75"/>
+          <text x="30" y="43" fill="#2ecc71" font-size="3.4" font-family="ui-monospace,monospace">OPT</text>
+          <!-- Bed-mesh / footprint ghost -->
+          <g id="g_mesh" hidden>
+            <polygon points="22,74 138,74 124,26 36,26" fill="#38bdf818" stroke="#38bdf8" stroke-opacity=".65" stroke-width=".65"/>
+            <line x1="29" y1="50" x2="131" y2="50" stroke="#38bdf8" stroke-opacity=".35" stroke-width=".4"/>
+            <line x1="80" y1="26" x2="80" y2="74" stroke="#38bdf8" stroke-opacity=".35" stroke-width=".4"/>
+          </g>
+          <!-- Finished-model ghost wireframe silhouette -->
+          <g id="g_model" hidden>
+            <polygon points="62,68 98,68 94,40 66,40" fill="#a78bfa18" stroke="#a78bfa" stroke-opacity=".78" stroke-width=".7" stroke-dasharray="1.8 1.4"/>
+            <polygon points="66,40 94,40 88,33 72,33" fill="#a78bfa12" stroke="#a78bfa" stroke-opacity=".7" stroke-width=".6"/>
+          </g>
+        </svg>
+        <div id="pip" hidden><canvas id="pip_c" width="160" height="90"></canvas></div>
+        <div id="ov_hud" hidden></div>
+        <div id="ov_mark" hidden>
+          <svg width="11" height="14" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true">
+            <path d="M5 1h2l1 3H4l1-3zm-1 4h4l1.2 9H2.8L4 5zM1 14.5h10v1.5H1v-1.5z"/>
+          </svg>
+          <span>CH</span>
+        </div>
+        <span id="dot"></span>
+        <button type="button" id="zbadge" hidden></button>
+        <span id="fps" hidden></span>
+        <div id="nocam" hidden>Stream unavailable</div>
       </div>
-      <div class="ctl" id="row_bri" hidden>
-        <label for="s_bri" data-t="bri"></label>
-        <div class="v"><span class="val" id="v_bri"></span></div>
-        <input type="range" id="s_bri">
-      </div>
-      <div class="ctl" id="row_wb" hidden>
-        <label for="s_wb" data-t="wb"></label>
-        <div class="v"><span class="val" id="v_wb"></span><button type="button" class="mini" id="b_wba"></button></div>
-        <input type="range" id="s_wb">
-      </div>
     </div>
-    <div class="card" id="lamp" hidden>
-      <div class="lamp">
-        <span class="lbl" data-t="lamp"></span>
-        <button type="button" id="l_on"></button>
-        <button type="button" id="l_warm" data-t="l_warm"></button>
-        <button type="button" id="l_day" data-t="l_day"></button>
-        <button type="button" id="l_bright" data-t="l_bright"></button>
+
+    <div class="bottom-half">
+      <div class="subtabs" role="tablist">
+        <button type="button" class="subtab active" id="pg_btn_1" data-pg="1">1 · Tuning</button>
+        <button type="button" class="subtab" id="pg_btn_2" data-pg="2">2 · Telemetry</button>
+        <button type="button" class="subtab" id="pg_btn_3" data-pg="3">3 · Overlays</button>
+      </div>
+
+      <div class="scroll">
+        <!-- PG 1: BASIC CAMERA TUNING -->
+        <div id="pg_1" style="display:flex;flex-direction:column;gap:6px">
+          <div class="card">
+            <!-- Zoom presets ABOVE Exposure -->
+            <div class="zoom-row">
+              <span class="lbl">Zoom</span>
+              <button type="button" class="zbtn on" data-z="1">1×</button>
+              <button type="button" class="zbtn" data-z="2">2×</button>
+              <button type="button" class="zbtn" data-z="3">3×</button>
+              <button type="button" class="pri" id="b_unicorn" title="Set Sharpness 0 first, then apply XU4 Unicorn curve">Unicorn</button>
+            </div>
+            <div class="row">
+              <select id="prof" aria-label="Profile" disabled></select>
+            </div>
+          </div>
+
+          <div class="card" id="ctls" hidden>
+            <div class="ctl" id="row_exp" hidden>
+              <label for="s_exp">Exposure</label>
+              <div class="v"><span class="val" id="v_exp"></span><button type="button" class="mini" id="b_expa"></button></div>
+              <input type="range" id="s_exp">
+            </div>
+            <div class="ctl" id="row_bri" hidden>
+              <label for="s_bri">Brightness</label>
+              <div class="v"><span class="val" id="v_bri"></span></div>
+              <input type="range" id="s_bri">
+            </div>
+            <div class="ctl" id="row_wb" hidden>
+              <label for="s_wb">White Balance</label>
+              <div class="v"><span class="val" id="v_wb"></span><button type="button" class="mini" id="b_wba"></button></div>
+              <input type="range" id="s_wb">
+            </div>
+            <div class="ctl" id="row_con" hidden>
+              <label for="s_con">Contrast</label>
+              <div class="v"><span class="val" id="v_con"></span></div>
+              <input type="range" id="s_con">
+            </div>
+            <div class="ctl" id="row_shp" hidden>
+              <label for="s_shp">Sharpness</label>
+              <div class="v"><span class="val" id="v_shp"></span></div>
+              <input type="range" id="s_shp">
+            </div>
+          </div>
+
+          <div class="card" id="lamp" hidden>
+            <div class="row">
+              <span style="font-size:11.5px;color:var(--mut);margin-right:auto">Key Light</span>
+              <button type="button" id="l_on">On</button>
+              <button type="button" id="l_warm">Warm</button>
+              <button type="button" id="l_day">Day</button>
+              <button type="button" id="l_bright">Bright</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- PG 2: TELEMETRY (Beta 3 Pro fan RPM) -->
+        <div id="pg_2" hidden style="display:flex;flex-direction:column;gap:6px">
+          <div class="card">
+            <div class="tgrid">
+              <div class="tile"><div class="k">Nozzle</div><div class="v" id="t_noz">--</div><div class="s" id="t_noz_s"></div></div>
+              <div class="tile"><div class="k">Bed</div><div class="v" id="t_bed">--</div><div class="s" id="t_bed_s"></div></div>
+              <div class="tile"><div class="k">Chamber</div><div class="v" id="t_cha">--</div><div class="s" id="t_cha_s"></div></div>
+            </div>
+            <div class="row" style="font-size:11.5px;margin-top:2px">
+              <span id="t_state" class="pill">standby</span>
+              <span id="t_tool" class="pill">T0</span>
+              <span class="sp"></span>
+              <span id="t_layer" style="color:var(--mut)">Layer --</span>
+              <span id="t_eta" style="font-family:ui-monospace,monospace">ETA --</span>
+            </div>
+            <div class="pbar"><i id="t_bar"></i></div>
+            <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--mut)">
+              <span id="t_file" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:75%">No active file</span>
+              <span id="t_pct">0%</span>
+            </div>
+          </div>
+          <div class="card">
+            <div style="font-size:11px;color:var(--mut);font-weight:600">Beta 3 Pro Fans (RPM)</div>
+            <div class="fgrid" id="t_fans"></div>
+          </div>
+        </div>
+
+        <!-- PG 3: FEATURE TOGGLES -->
+        <div id="pg_3" hidden style="display:flex;flex-direction:column;gap:6px">
+          <div class="card">
+            <label class="tog"><span>Telemetry HUD<small>Temps, fan RPM, progress over video</small></span><input type="checkbox" data-ov="telemetry_hud"></label>
+            <label class="tog"><span>Nozzle-Cam PiP<small>Zoomed corner crop (GC200-ready)</small></span><input type="checkbox" data-ov="nozzle_pip"></label>
+            <label class="tog"><span>Safe-Zone &amp; Framing Guides<small>TikTok 9:16, Fluidd 16:9, green optimal zone</small></span><input type="checkbox" data-ov="safe_zones"></label>
+            <label class="tog"><span>Clipping Heatmap<small>Red blown whites / blue crushed blacks</small></span><input type="checkbox" data-ov="clipping_heatmap"></label>
+            <label class="tog"><span>Bed-Mesh / Footprint Ghost<small>Adaptive bed overlay guide</small></span><input type="checkbox" data-ov="bed_mesh_ghost"></label>
+            <label class="tog"><span>Finished-Model Ghost<small>Silhouette reference overlay</small></span><input type="checkbox" data-ov="model_ghost"></label>
+            <label class="tog"><span>CH Lighthouse Watermark<small>Subtle corner badge</small></span><input type="checkbox" data-ov="watermark"></label>
+            <label class="tog"><span>GC200 Hardware Accel<small id="gc_info">Checking /dev/c5_2d...</small></span><input type="checkbox" data-ov="gc200_accel"></label>
+            <div class="row" style="margin-top:4px">
+              <button type="button" id="b_gc_bench" class="mini">Run GC200 Bench</button>
+              <span id="gc_bench_out" style="font-size:10.5px;color:var(--mut)"></span>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
-  <div class="pane" id="pane_scr" role="tabpanel" hidden>
+
+  <!-- SCREEN TAB (mirror + opt-in Goodix touch) -->
+  <div class="pane-scr" id="pane_scr" hidden>
     <div id="sview">
       <img id="scr" alt="" draggable="false">
       <span id="sdot"></span>
-      <span id="smode"></span>
-      <div id="noscr" hidden></div>
+      <span id="smode">Read-only</span>
+      <div id="noscr" hidden>Screen mirror unavailable</div>
     </div>
-    <div class="bar">
-      <span class="stitle" id="slabel"></span>
-      <button type="button" id="stouch" aria-pressed="false"></button>
-      <button type="button" id="srotate" title="">↻ 90°</button>
-      <button type="button" id="srefresh" data-t="refresh"></button>
-      <a class="btn" id="sfull" href="/screen" target="_blank" rel="noopener"><span data-t="openScr"></span> ↗</a>
+    <div class="row">
+      <span id="slabel" style="font-size:11.5px;color:var(--mut);margin-right:auto">Read-only</span>
+      <button type="button" id="stouch">Touch: OFF</button>
+      <button type="button" id="srotate">↻ 90°</button>
+      <button type="button" id="srefresh">Refresh</button>
+      <a class="btn" href="/screen" target="_blank" rel="noopener">Full ↗</a>
     </div>
   </div>
 </div>
@@ -125,397 +286,254 @@ a.btn:hover{color:var(--txt)}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const BRI=9963776,WBA=9963788,WBT=9963802,EXPA=10094849,EXP=10094850;
-const T={
-en:{tabCam:"Camera",tabScr:"Screen",open:"Open full tuner",openScr:"Full screen",profile:"Profile",noprof:"No profiles",
-exp:"Exposure",bri:"Brightness",wb:"White balance",auto:"Auto",man:"Manual",
-lamp:"Key Light",l_on:"On",l_off:"Off",l_warm:"Warm",l_day:"Daylight",l_bright:"Bright",
-cam_ok:"Camera connected",cam_no:"Camera missing",nostream:"Stream unavailable",applied:"Profile applied",
-offline:"Plugin not answering",fail:"Failed: ",rejected:n=>"Refused: "+n,
-labelRo:"Read-only",labelTx:"Touch active",modeRo:"Read-only",modeTx:"Touch active",
-touch:"Touch",touchHint:"Toggle remote touch input",noTouch:"Touchscreen not detected",
-refresh:"Refresh",rotate:"Rotate",scr_ok:"Screen connected",scr_no:"Screen unavailable",
-noscr:"Screen mirror unavailable",touchErr:"Could not update touch mode",z_reset:"Reset zoom"},
-it:{tabCam:"Camera",tabScr:"Schermo",open:"Apri tuner completo",openScr:"Schermo intero",profile:"Profilo",noprof:"Nessun profilo",
-exp:"Esposizione",bri:"Luminosità",wb:"Bilanciamento bianco",auto:"Auto",man:"Manuale",
-lamp:"Key Light",l_on:"Accesa",l_off:"Spenta",l_warm:"Calda",l_day:"Giorno",l_bright:"Forte",
-cam_ok:"Camera collegata",cam_no:"Camera assente",nostream:"Stream non disponibile",applied:"Profilo applicato",
-offline:"Il plugin non risponde",fail:"Errore: ",rejected:n=>"Rifiutato: "+n,
-labelRo:"Sola lettura",labelTx:"Tocco attivo",modeRo:"Sola lettura",modeTx:"Tocco attivo",
-touch:"Tocco",touchHint:"Attiva o disattiva il tocco remoto",noTouch:"Touchscreen non rilevato",
-refresh:"Aggiorna",rotate:"Ruota",scr_ok:"Schermo collegato",scr_no:"Schermo non disponibile",
-noscr:"Mirror schermo non disponibile",touchErr:"Impossibile aggiornare la modalità tocco",z_reset:"Ripristina zoom"}};
+const BRI=9963776,CON=9963777,WBA=9963788,WBT=9963802,SHP=9963803,EXPA=10094849,EXP=10094850;
+const OV_KEY="oc-embed-overlays",TAB_KEY="oc-embed-tab",PG_KEY="oc-embed-pg",ROT_KEY="oc-screen-rot",ROTS=[90,180,270,0];
+const DEFAULT_OV={telemetry_hud:false,nozzle_pip:false,safe_zones:false,clipping_heatmap:false,bed_mesh_ghost:false,model_ghost:false,watermark:true,gc200_accel:true};
 
-const TAB_KEY="oc-embed-tab",ROTS=[90,180,270,0],ROT_KEY="oc-screen-rot",MOVE_MS=40;
-const qs=new URLSearchParams(location.search);
-const noVideo=qs.get("novideo")==="1";
-let tab="camera";
-const qTab=(qs.get("tab")||"").toLowerCase();
-if(qTab==="screen"||qTab==="camera")tab=qTab;
-else{try{const sv=localStorage.getItem(TAB_KEY);if(sv==="screen"||sv==="camera")tab=sv}catch(e){}}
-
-let S=null,L="en",lamp=null,busyUntil=0,sending=false,lbusy=false,lq=null;
-let frameT=null,frameErr=0,frameInFlight=false,stateT=null,lampT=null,fpsT=null,toastT=null;
-let useMjpeg=true;
-let sRot=90,sPollT=null,sErr=0,sInFlight=false;
-let touchEnabled=false,touchAvail=true,touchBusy=false,touchRot=0;
-let activePtr=null,lastMoveAt=0;
-try{
-  const savedRot=parseInt(localStorage.getItem(ROT_KEY)||"",10);
-  if(ROTS.includes(savedRot))sRot=savedRot;
-}catch(e){}
+let S=null,TEL=null,lamp=null,busyUntil=0,sending=false,lbusy=false,lq=null;
+let tab="camera",pg=1,sRot=90,sPollT=null,sInFlight=false,touchEnabled=false,touchAvail=true,touchBusy=false,activePtr=null,lastMoveAt=0;
+let fpsT=null,telT=null,stateT=null,lampT=null,ovT=null,frameT=null,frameInFlight=false,useMjpeg=true,toastT=null;
+let OV={...DEFAULT_OV};
+try{const sv=JSON.parse(localStorage.getItem(OV_KEY)||"null");if(sv&&typeof sv==="object")OV={...DEFAULT_OV,...sv}}catch(e){}
+try{const sv=localStorage.getItem(TAB_KEY);if(sv==="screen"||sv==="camera")tab=sv}catch(e){}
+try{const sv=parseInt(localStorage.getItem(PG_KEY)||"1",10);if(sv>=1&&sv<=3)pg=sv}catch(e){}
+try{const sv=parseInt(localStorage.getItem(ROT_KEY)||"90",10);if(ROTS.includes(sv))sRot=sv}catch(e){}
 
 const pend={};
-const t=(k,...a)=>{const v=T[L][k];return typeof v==="function"?v(...a):v};
 const byId=id=>S&&S.controls?S.controls.find(c=>c.id===id):null;
-function toast(m,err){const x=$("toast");x.textContent=m;x.className=err?"err":"";x.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>x.hidden=true,err?5000:2200)}
+function toast(m,err){const x=$("toast");x.textContent=m;x.className=err?"err":"";x.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>x.hidden=true,err?4500:2200)}
 async function api(p,body){
-  let r,j;
-  try{r=await fetch(p,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});j=await r.json()}
-  catch(e){throw new Error(t("offline"))}
-  if(!r.ok)throw new Error(t("fail")+(j.error||r.status));
-  return j}
-function take(j){
-  S=j;
-  const e=Object.keys(j.errors||{});
-  if(e.length)toast(t("rejected",e.map(i=>{const c=byId(+i);return c?c.name:i}).join(", ")),1);
-  render()}
-function setCtl(id,v){
-  const c=byId(id);if(!c)return;
-  pend[id]=v;c.value=v;busyUntil=Date.now()+1500;flush()}
+  const r=await fetch(p,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});
+  const j=await r.json();
+  if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
+  return j;
+}
+function setCtl(id,v){const c=byId(id);if(!c)return;pend[id]=v;c.value=v;busyUntil=Date.now()+1500;flush()}
 async function flush(){
   if(sending)return;sending=true;
-  try{while(Object.keys(pend).length){
-    const b={...pend};for(const k in b)delete pend[k];
-    const j=await api("/api/set",{controls:b});
-    if(!Object.keys(pend).length)take(j)}}
+  try{while(Object.keys(pend).length){const b={...pend};for(const k in b)delete pend[k];const j=await api("/api/set",{controls:b});if(!Object.keys(pend).length){S=j;render()}}}
   catch(e){for(const k in pend)delete pend[k];toast(e.message,1);refreshState(1)}
-  sending=false}
+  sending=false;
+}
 function syncRange(s,c){
   if(!c)return;
   if(+s.min!==c.min)s.min=c.min;
   if(+s.max!==c.max)s.max=c.max;
   if(+s.step!==c.step)s.step=c.step;
   if(document.activeElement!==s&&+s.value!==c.value)s.value=c.value;
-  s.disabled=!!(c.inactive||c.read_only)}
-function applyScreenRot(){
-  const b=$("srotate");
-  b.textContent="\u21bb "+sRot+"\u00b0";
-  b.title=t("rotate")+" ("+sRot+"\u00b0)"}
-function applyTouchUI(){
-  const view=$("sview"),mode=$("smode"),btn=$("stouch"),on=!!touchEnabled;
-  view.classList.toggle("touch-on",on);
-  mode.textContent=t(on?"modeTx":"modeRo");
-  mode.className=on?"on":"";
-  $("slabel").textContent=t(on?"labelTx":"labelRo");
-  btn.textContent=t("touch")+": "+(on?"ON":"OFF");
-  btn.classList.toggle("active",on);
-  btn.setAttribute("aria-pressed",on?"true":"false");
-  btn.disabled=touchBusy||(!on&&!touchAvail);
-  btn.title=touchAvail?t("touchHint"):t("noTouch")}
-function applyLabels(){
-  document.documentElement.lang=L;
-  document.querySelectorAll("[data-t]").forEach(e=>e.textContent=t(e.dataset.t));
-  document.querySelectorAll("[data-a]").forEach(e=>e.setAttribute("aria-label",t(e.dataset.a)));
-  $("nocam").textContent=t("nostream");
-  $("noscr").textContent=t("noscr");
-  applyScreenRot();
-  applyTouchUI()}
+  s.disabled=!!(c.inactive||c.read_only);
+}
+
 function render(){
   if(!S)return;
-  const lg=S.config.language;
-  L=lg==="auto"?((navigator.language||"en").toLowerCase().startsWith("it")?"it":"en"):lg;
+  if(S.config&&S.config.overlays)OV={...OV,...S.config.overlays};
   touchEnabled=!!(S.config&&S.config.screen_touch);
-  if(S.config&&ROTS.includes(S.config.touch_rot))touchRot=S.config.touch_rot;
   if(typeof S.screen_touch_available==="boolean")touchAvail=S.screen_touch_available;
-  applyLabels();
-  const dot=$("dot");
-  dot.className=S.camera?"ok":"bad";
-  dot.title=t(S.camera?"cam_ok":"cam_no");
+  $("dot").className=S.camera?"ok":"bad";
 
-  /* profile dropdown */
-  const ps=$("prof"),names=Object.keys(S.config.profiles||{});
+  // Profiles
+  const ps=$("prof"),names=Object.keys((S.config&&S.config.profiles)||{});
   const sig=names.join("\0");
   if(ps.dataset.sig!==sig){
     ps.dataset.sig=sig;ps.textContent="";
-    if(!names.length){const o=document.createElement("option");o.value="";o.textContent=t("noprof");ps.append(o)}
-    else for(const n of names){const o=document.createElement("option");o.value=n;o.textContent=n;ps.append(o)}}
-  if(!names.length)ps.firstChild.textContent=t("noprof");
-  ps.value=names.length?(S.config.active||""):"";
+    for(const n of names){const o=document.createElement("option");o.value=n;o.textContent=n;ps.append(o)}
+  }
+  ps.value=S.config.active||"";
   ps.disabled=!S.camera||!names.length;
 
-  /* quick controls */
-  const cExpa=byId(EXPA),cExp=byId(EXP),cBri=byId(BRI),cWba=byId(WBA),cWbt=byId(WBT);
-  const showExp=!!(cExpa||cExp),showBri=!!cBri,showWb=!!(cWba||cWbt);
-  $("ctls").hidden=!(showExp||showBri||showWb);
-  $("row_exp").hidden=!showExp;
-  if(showExp){
-    const expOff=cExp?!!(cExp.inactive||cExp.read_only):true;
-    $("row_exp").classList.toggle("off",!!cExp&&expOff);
-    $("s_exp").hidden=!cExp;
+  // Quick controls
+  const cExpa=byId(EXPA),cExp=byId(EXP),cBri=byId(BRI),cWba=byId(WBA),cWbt=byId(WBT),cCon=byId(CON),cShp=byId(SHP);
+  $("ctls").hidden=!(cExpa||cExp||cBri||cWba||cWbt||cCon||cShp);
+  $("row_exp").hidden=!(cExpa||cExp);
+  if(cExpa||cExp){
+    $("row_exp").classList.toggle("off",cExp?!!(cExp.inactive||cExp.read_only):true);
     $("v_exp").textContent=cExp?(cExp.value/10).toFixed(1)+" ms":"";
     if(cExp)syncRange($("s_exp"),cExp);
-    const ba=$("b_expa");ba.hidden=!cExpa;
-    if(cExpa){
-      const isMan=cExpa.value===1;
-      ba.textContent=t(isMan?"man":"auto");
-      ba.classList.toggle("on",isMan);
-      ba.disabled=!!(cExpa.inactive||cExpa.read_only)}}
-  $("row_bri").hidden=!showBri;
-  if(showBri){
-    const briOff=!!(cBri.inactive||cBri.read_only);
-    $("row_bri").classList.toggle("off",briOff);
-    $("v_bri").textContent=String(cBri.value);
-    syncRange($("s_bri"),cBri)}
-  $("row_wb").hidden=!showWb;
-  if(showWb){
-    const wbOff=cWbt?!!(cWbt.inactive||cWbt.read_only):true;
-    $("row_wb").classList.toggle("off",!!cWbt&&wbOff);
-    $("s_wb").hidden=!cWbt;
+    $("b_expa").hidden=!cExpa;
+    if(cExpa){const m=cExpa.value===1;$("b_expa").textContent=m?"Manual":"Auto";$("b_expa").classList.toggle("on",m)}
+  }
+  $("row_bri").hidden=!cBri;if(cBri){$("v_bri").textContent=String(cBri.value);syncRange($("s_bri"),cBri)}
+  $("row_wb").hidden=!(cWba||cWbt);
+  if(cWba||cWbt){
+    $("row_wb").classList.toggle("off",cWbt?!!(cWbt.inactive||cWbt.read_only):true);
     $("v_wb").textContent=cWbt?cWbt.value+" K":"";
     if(cWbt)syncRange($("s_wb"),cWbt);
-    const bw=$("b_wba");bw.hidden=!cWba;
-    if(cWba){
-      const isAuto=!!cWba.value;
-      bw.textContent=t(isAuto?"auto":"man");
-      bw.classList.toggle("on",!isAuto);
-      bw.disabled=!!(cWba.inactive||cWba.read_only)}}
-  renderLamp()}
+    $("b_wba").hidden=!cWba;
+    if(cWba){const a=!!cWba.value;$("b_wba").textContent=a?"Auto":"Manual";$("b_wba").classList.toggle("on",!a)}
+  }
+  $("row_con").hidden=!cCon;if(cCon){$("v_con").textContent=String(cCon.value);syncRange($("s_con"),cCon)}
+  $("row_shp").hidden=!cShp;if(cShp){$("v_shp").textContent=String(cShp.value);syncRange($("s_shp"),cShp)}
+
+  // GC200 status badge
+  const g=S.gc200;
+  const gp=$("gc_pill");
+  if(g){
+    gp.hidden=false;
+    if(g.available&&g.enabled){gp.textContent="GC200 ON";gp.className="pill ok"}
+    else if(g.available){gp.textContent="GC200 OFF";gp.className="pill"}
+    else{gp.textContent="CPU";gp.className="pill warn"}
+    $("gc_info").textContent=g.available
+      ?`c5_2d v${g.version} ready (2D-only${g.last_blit_ms!=null?", "+g.last_blit_ms.toFixed(1)+" ms":""})`
+      :`Fallback CPU/browser (${g.error||"no /dev/c5_2d"})`;
+  }
+  applyOverlaysUI();
+  applyTouchUI();
+  renderLamp();
+}
+
 function renderLamp(){
   const ok=!!(S&&S.config&&S.config.light_host&&lamp&&lamp.configured&&lamp.reachable);
   $("lamp").hidden=!ok;
   if(!ok)return;
-  const onBtn=$("l_on");
-  onBtn.textContent=t(lamp.on?"l_on":"l_off");
-  onBtn.classList.toggle("pri",!!lamp.on)}
+  $("l_on").textContent=lamp.on?"On":"Off";
+  $("l_on").classList.toggle("pri",!!lamp.on);
+}
 async function lampGo(b){
   if(document.hidden&&!b)return;
   lq=b?{...lq,...b}:(lq||{});
   if(lbusy)return;lbusy=true;
-  while(lq){
-    const q=lq;lq=null;
-    try{const r=await api("/api/light",Object.keys(q).length?q:undefined);if(!lq)lamp=r}
-    catch(e){lamp={configured:!!(S&&S.config&&S.config.light_host),reachable:false}}}
-  lbusy=false;renderLamp()}
-$("prof").onchange=async e=>{
-  const name=e.target.value;if(!name)return;
-  try{const j=await api("/api/profile/apply",{name});toast(t("applied"));take(j)}
-  catch(err){toast(err.message,1);render()}};
+  while(lq){const q=lq;lq=null;try{const r=await api("/api/light",Object.keys(q).length?q:undefined);if(!lq)lamp=r}catch(e){lamp={configured:false,reachable:false}}}
+  lbusy=false;renderLamp();
+}
+
+// Controls wiring
+$("prof").onchange=async e=>{if(!e.target.value)return;try{S=await api("/api/profile/apply",{name:e.target.value});toast("Profile applied");render()}catch(err){toast(err.message,1)}};
 $("s_exp").oninput=e=>{$("v_exp").textContent=(+e.target.value/10).toFixed(1)+" ms";setCtl(EXP,+e.target.value)};
-$("b_expa").onclick=()=>{
-  const c=byId(EXPA);if(!c)return;
-  const next=c.value===1?((c.menu||[]).some(m=>m.value===3)?3:0):1;
-  setCtl(EXPA,next)};
+$("b_expa").onclick=()=>{const c=byId(EXPA);if(c)setCtl(EXPA,c.value===1?((c.menu||[]).some(m=>m.value===3)?3:0):1)};
 $("s_bri").oninput=e=>{$("v_bri").textContent=e.target.value;setCtl(BRI,+e.target.value)};
 $("s_wb").oninput=e=>{$("v_wb").textContent=e.target.value+" K";setCtl(WBT,+e.target.value)};
 $("b_wba").onclick=()=>{const c=byId(WBA);if(c)setCtl(WBA,c.value?0:1)};
+$("s_con").oninput=e=>{$("v_con").textContent=e.target.value;setCtl(CON,+e.target.value)};
+$("s_shp").oninput=e=>{$("v_shp").textContent=e.target.value;setCtl(SHP,+e.target.value)};
+$("b_unicorn").onclick=async()=>{
+  $("b_unicorn").disabled=true;
+  try{
+    const r=await api("/api/xu4/unicorn",{});
+    toast(r.sharpness_zeroed?"Unicorn applied (Sharpness 0 first)":"Unicorn XU4 applied");
+    refreshState(1);
+  }catch(e){toast(e.message,1)}
+  finally{$("b_unicorn").disabled=false}
+};
 $("l_on").onclick=()=>lampGo({on:lamp&&lamp.on?0:1});
 $("l_warm").onclick=()=>lampGo({on:1,brightness:40,kelvin:3200});
 $("l_day").onclick=()=>lampGo({on:1,brightness:65,kelvin:5200});
 $("l_bright").onclick=()=>lampGo({on:1,brightness:100,kelvin:5600});
 
-/* Live MJPEG stream (Camera tab) */
-const cam=$("cam"),fpsEl=$("fps");
-if(noVideo)$("view").hidden=true;
-function mjpegUrl(){
-  const p=(S&&S.config&&(S.config.stream_port||S.config.camera_port))||8080;
-  return `http://${window.location.hostname}:${p}/?action=stream`}
-function stopVideo(){
-  clearTimeout(frameT);frameT=null;
-  frameInFlight=false;
-  cam.onload=null;cam.onerror=null;
-  cam.removeAttribute("src");
-  fpsEl.hidden=true}
-function startVideo(){
-  if(noVideo||document.hidden||tab!=="camera")return;
-  if(useMjpeg){
-    cam.onload=()=>{frameErr=0;$("nocam").hidden=true};
-    cam.onerror=()=>{
-      if(document.hidden||tab!=="camera"||!useMjpeg)return;
-      useMjpeg=false;cam.onload=null;cam.onerror=null;
-      $("nocam").hidden=false;scheduleFrame(250)};
-    cam.src=mjpegUrl();
-  }else loadFrame()}
-function scheduleFrame(ms){clearTimeout(frameT);frameT=null;if(!noVideo&&!document.hidden&&tab==="camera")frameT=setTimeout(loadFrame,ms)}
-function loadFrame(){
-  if(noVideo||document.hidden||tab!=="camera"||frameInFlight)return;
-  frameInFlight=true;
-  const img=new Image();
-  img.onload=()=>{
-    frameInFlight=false;frameErr=0;
-    if(tab==="camera"){cam.src=img.src;$("nocam").hidden=true;scheduleFrame(1000)}};
-  img.onerror=()=>{
-    frameInFlight=false;frameErr++;
-    if(tab==="camera"){$("nocam").hidden=false;scheduleFrame(Math.min(10000,1500*Math.pow(2,Math.min(frameErr-1,3))))}};
-  img.src="/frame?"+Date.now()}
-async function refreshFps(){
-  if(noVideo||document.hidden||tab!=="camera")return;
+// Overlays persistence & rendering
+function applyOverlaysUI(){
+  document.querySelectorAll("[data-ov]").forEach(cb=>{cb.checked=!!OV[cb.dataset.ov]});
+  $("ov_guides").hidden=!(OV.safe_zones||OV.bed_mesh_ghost||OV.model_ghost);
+  $("g_mesh").hidden=!OV.bed_mesh_ghost;
+  $("g_model").hidden=!OV.model_ghost;
+  $("ov_mark").hidden=!OV.watermark;
+  $("ov_hud").hidden=!OV.telemetry_hud;
+  $("pip").hidden=!OV.nozzle_pip;
+  if(!OV.clipping_heatmap){const c=$("ov_canvas"),g=c.getContext("2d");g.clearRect(0,0,c.width,c.height)}
+}
+document.querySelectorAll("[data-ov]").forEach(cb=>{
+  cb.onchange=async()=>{
+    OV[cb.dataset.ov]=cb.checked;
+    try{localStorage.setItem(OV_KEY,JSON.stringify(OV))}catch(e){}
+    applyOverlaysUI();
+    try{
+      if(cb.dataset.ov==="gc200_accel"){
+        const g=await api("/api/gc200",{enabled:cb.checked});
+        if(S)S.gc200=g;
+        render();
+      }else{
+        await api("/api/config",{overlays:OV});
+      }
+    }catch(e){toast(e.message,1)}
+  };
+});
+$("b_gc_bench").onclick=async()=>{
+  $("gc_bench_out").textContent="running...";
   try{
-    const j=await api("/api/fps");
-    if(tab!=="camera")return;
-    if(j&&j.ok&&typeof j.fps==="number"){
-      const v=Number.isInteger(j.fps)?j.fps:j.fps.toFixed(1);
-      fpsEl.textContent="fps: "+v;fpsEl.hidden=false;
-    }else fpsEl.hidden=true;
-  }catch(e){fpsEl.hidden=true}}
+    const r=await api("/api/gc200/bench",{});
+    $("gc_bench_out").textContent=r.ok?`${r.elapsed_ms.toFixed(2)} ms (${r.width}×${r.height} blend)`:(r.error||"unavailable");
+  }catch(e){$("gc_bench_out").textContent=e.message}
+};
 
-/* Screen mirror + touch (Screen tab) */
-const scr=$("scr");
-function setScreenStatus(ok){
-  const dot=$("sdot");
-  dot.className=ok?"ok":"bad";
-  dot.title=t(ok?"scr_ok":"scr_no");
-  $("noscr").hidden=!!ok}
-function stopScreenPoll(){
-  clearTimeout(sPollT);sPollT=null;
-  sInFlight=false}
-function scheduleScreen(ms){
-  clearTimeout(sPollT);sPollT=null;
-  if(!document.hidden&&tab==="screen")sPollT=setTimeout(loadScreenFrame,ms)}
-function loadScreenFrame(){
-  if(document.hidden||tab!=="screen"||sInFlight)return;
-  sInFlight=true;
-  const img=new Image();
-  img.onload=()=>{
-    sInFlight=false;sErr=0;
-    if(tab==="screen"){scr.src=img.src;setScreenStatus(true);scheduleScreen(1000)}};
-  img.onerror=()=>{
-    sInFlight=false;sErr++;
-    if(tab==="screen"){setScreenStatus(false);scheduleScreen(Math.min(10000,1500*Math.pow(2,Math.min(sErr-1,3))))}};
-  img.src="/screen/frame?rot="+sRot+"&t="+Date.now()}
-function imgCoords(ev){
-  const r=scr.getBoundingClientRect();
-  if(!r.width||!r.height||!scr.naturalWidth||!scr.naturalHeight)return null;
-  const ir=scr.naturalWidth/scr.naturalHeight,br=r.width/r.height;
-  let cw=r.width,ch=r.height,ox=0,oy=0;
-  if(ir>br){ch=r.width/ir;oy=(r.height-ch)/2}
-  else{cw=r.height*ir;ox=(r.width-cw)/2}
-  const u=(ev.clientX-r.left-ox)/cw,v=(ev.clientY-r.top-oy)/ch;
-  if(u<0||u>1||v<0||v>1)return null;
-  return{x:Math.min(1,Math.max(0,u)),y:Math.min(1,Math.max(0,v))}}
-function sendTouch(action,pt){
-  const body=action==="up"?{action:"up"}:{action,x:pt.x,y:pt.y};
-  fetch("/screen/touch",{
-    method:"POST",
-    headers:{"Content-Type":"application/json"},
-    body:JSON.stringify(body),
-    keepalive:action==="up"
-  }).catch(()=>{})}
-function releaseActive(){
-  if(activePtr!==null){
-    activePtr=null;
-    sendTouch("up",null)}}
-scr.addEventListener("pointerdown",ev=>{
-  if(tab!=="screen"||!touchEnabled||ev.button!==0)return;
-  const pt=imgCoords(ev);
-  if(!pt)return;
-  ev.preventDefault();
-  activePtr=ev.pointerId;
-  lastMoveAt=performance.now();
-  try{scr.setPointerCapture(ev.pointerId)}catch(e){}
-  sendTouch("down",pt)});
-scr.addEventListener("pointermove",ev=>{
-  if(tab!=="screen"||!touchEnabled||activePtr!==ev.pointerId)return;
-  const now=performance.now();
-  if(now-lastMoveAt<MOVE_MS)return;
-  const pt=imgCoords(ev);
-  if(!pt)return;
-  ev.preventDefault();
-  lastMoveAt=now;
-  sendTouch("move",pt)});
-scr.addEventListener("pointerup",ev=>{if(activePtr===ev.pointerId)releaseActive()});
-scr.addEventListener("pointercancel",ev=>{if(activePtr===ev.pointerId)releaseActive()});
-scr.addEventListener("pointerleave",ev=>{if(activePtr===ev.pointerId)releaseActive()});
-$("stouch").onclick=async()=>{
-  if(touchBusy)return;
-  const next=!touchEnabled;
-  if(!next)releaseActive();
-  touchBusy=true;
-  applyTouchUI();
+// Clipping heatmap & Nozzle-Cam PiP (sampled off /frame, lightweight)
+async function tickOverlays(){
+  if(document.hidden||tab!=="camera"||!(OV.clipping_heatmap||OV.nozzle_pip))return;
   try{
-    const r=await fetch("/api/config",{
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({screen_touch:next})
-    });
-    if(r.ok){
-      const j=await r.json();
-      touchEnabled=!!(j&&j.config&&j.config.screen_touch);
-      if(j&&j.config&&ROTS.includes(j.config.touch_rot))touchRot=j.config.touch_rot;
-      if(typeof j.screen_touch_available==="boolean")touchAvail=j.screen_touch_available;
-    }else toast(t("touchErr"),1);
-  }catch(e){toast(t("touchErr"),1)}
-  finally{touchBusy=false;applyTouchUI()}};
-$("srotate").onclick=()=>{
-  releaseActive();
-  sRot=ROTS[(ROTS.indexOf(sRot)+1)%ROTS.length];
-  try{localStorage.setItem(ROT_KEY,String(sRot))}catch(e){}
-  applyScreenRot();
-  clearTimeout(sPollT);sPollT=null;
-  sErr=0;
-  loadScreenFrame()};
-$("srefresh").onclick=()=>{
-  clearTimeout(sPollT);sPollT=null;
-  sErr=0;
-  loadScreenFrame()};
+    const r=await fetch("/frame",{cache:"no-store"});
+    if(!r.ok)return;
+    const im=await createImageBitmap(await r.blob());
+    if(OV.nozzle_pip){
+      const pc=$("pip_c"),pg2=pc.getContext("2d");
+      const sw=im.width/2.8,sh=im.height/2.8,sx=(im.width-sw)/2,sy=im.height*0.30;
+      pg2.drawImage(im,sx,sy,sw,sh,0,0,pc.width,pc.height);
+    }
+    if(OV.clipping_heatmap){
+      const cv=$("ov_canvas"),ctx=cv.getContext("2d",{willReadFrequently:true});
+      const W=160,H=90;if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
+      ctx.drawImage(im,0,0,W,H);
+      const id=ctx.getImageData(0,0,W,H),d=id.data;
+      for(let i=0;i<d.length;i+=4){
+        const l=0.2126*d[i]+0.7152*d[i+1]+0.0722*d[i+2];
+        if(l>=250){d[i]=255;d[i+1]=50;d[i+2]=50;d[i+3]=180}
+        else if(l<=8){d[i]=40;d[i+1]=120;d[i+2]=255;d[i+3]=180}
+        else{d[i+3]=0}
+      }
+      ctx.putImageData(id,0,0);
+    }
+    im.close();
+  }catch(e){}
+}
 
-/* Tab switching and lifecycle */
-function applyTabUI(){
-  const isCam=tab==="camera";
-  $("tab_cam").classList.toggle("active",isCam);
-  $("tab_cam").setAttribute("aria-selected",isCam?"true":"false");
-  $("tab_scr").classList.toggle("active",!isCam);
-  $("tab_scr").setAttribute("aria-selected",!isCam?"true":"false");
-  $("pane_cam").hidden=!isCam;
-  $("pane_scr").hidden=isCam}
-function stopActiveMedia(){
-  releaseActive();
-  stopVideo();
-  stopScreenPoll();
-  clearInterval(fpsT);fpsT=null}
-function startActiveMedia(){
-  stopActiveMedia();
-  if(document.hidden)return;
-  if(tab==="camera"){
-    if(!noVideo){
-      useMjpeg=true;startVideo();
-      refreshFps();
-      fpsT=setInterval(refreshFps,2000)}
-  }else{
-    sErr=0;
-    loadScreenFrame()}}
-function setTab(next){
-  if(next!=="camera"&&next!=="screen")return;
-  if(next===tab)return;
-  if(tab==="screen")releaseActive();
-  tab=next;
-  try{localStorage.setItem(TAB_KEY,tab)}catch(e){}
-  applyTabUI();
-  startActiveMedia()}
-$("tab_cam").onclick=()=>setTab("camera");
-$("tab_scr").onclick=()=>setTab("screen");
-
-async function refreshState(force){
-  if(!force&&(document.hidden||sending||Date.now()<busyUntil))return;
+// Telemetry (Beta 3 Pro fan RPM)
+function fmtEta(sec){
+  if(sec==null||!isFinite(sec)||sec<0)return "--";
+  const m=Math.round(sec/60),h=Math.floor(m/60);
+  return h>0?`${h}h ${m%60}m`:`${m}m`;
+}
+async function refreshTelemetry(){
+  if(document.hidden||tab!=="camera"||(pg!==2&&!OV.telemetry_hud))return;
   try{
-    const j=await api("/api/state");
-    if(force||!(sending||Date.now()<busyUntil)){S=j;render()}}
-  catch(e){if(S){S.camera=false;render()}}}
-function startTimers(){
-  stopTimers();
-  if(document.hidden)return;
-  startActiveMedia();
-  stateT=setInterval(()=>refreshState(0),8000);
-  lampT=setInterval(()=>{if(S&&S.config.light_host)lampGo(null)},15000)}
-function stopTimers(){
-  stopActiveMedia();
-  clearInterval(stateT);stateT=null;
-  clearInterval(lampT);lampT=null}
+    const j=await api("/api/telemetry");
+    TEL=j;
+    if(!j||!j.ok){$("t_state").textContent="offline";return}
+    const nt=(j.temps&&j.temps.nozzle)||{},bt=(j.temps&&j.temps.bed)||{},ct=(j.temps&&j.temps.chamber)||{};
+    $("t_noz").textContent=nt.temp!=null?nt.temp.toFixed(0)+"°C":"--";
+    $("t_noz_s").textContent=nt.target!=null?"→ "+nt.target.toFixed(0)+"°C":"";
+    $("t_bed").textContent=bt.temp!=null?bt.temp.toFixed(0)+"°C":"--";
+    $("t_bed_s").textContent=bt.target!=null?"→ "+bt.target.toFixed(0)+"°C":"";
+    $("t_cha").textContent=ct.temp!=null?ct.temp.toFixed(0)+"°C":"--";
+    $("t_cha_s").textContent=ct.target!=null?"→ "+ct.target.toFixed(0)+"°C":"";
+    const jb=j.job||{};
+    const pct=Math.round((jb.progress||0)*100);
+    $("t_state").textContent=jb.state||"standby";
+    $("t_tool").textContent=String(j.active_tool||"extruder").replace("extruder","T").replace(/^T$/,"T0");
+    $("t_layer").textContent=jb.current_layer!=null?`L ${jb.current_layer}/${jb.total_layer||"?"}`:"L --";
+    $("t_eta").textContent="ETA "+fmtEta(jb.eta_s);
+    $("t_bar").style.width=pct+"%";
+    $("t_pct").textContent=pct+"%";
+    $("t_file").textContent=jb.filename||"No active file";
 
-/* client-side camera zoom & pan (Camera tab only; never touches Screen/Goodix input) */
+    const fg=$("t_fans");fg.textContent="";
+    for(const f of (j.fans||[])){
+      const d=document.createElement("div");d.className="frow";
+      const sp=f.speed!=null?Math.round(f.speed*100)+"%":"--";
+      const rpm=f.rpm!=null?`${Math.round(f.rpm)} rpm`:sp;
+      d.innerHTML=`<span>${f.label}</span><b>${rpm}</b>`;
+      fg.append(d);
+    }
+    if(OV.telemetry_hud){
+      const cf=(j.fans||[]).find(x=>x.label==="Chamber");
+      const crpm=cf&&cf.rpm!=null?`  CH ${Math.round(cf.rpm)}r`:"";
+      $("ov_hud").textContent=`N:${$("t_noz").textContent} B:${$("t_bed").textContent} C:${$("t_cha").textContent}${crpm}\n${pct}%  ${$("t_layer").textContent}  ${$("t_eta").textContent}  ${$("t_tool").textContent}`;
+    }
+  }catch(e){}
+}
+
+// Zoom presets & gestures
 let cz=1,cx=0,cy=0,cpd=0,cmoved=false,clastTap=0;
 const cview=$("view"),ccam=$("cam"),zbadge=$("zbadge"),cpts=new Map();
-ccam.ondragstart=e=>e.preventDefault();
+function syncZoomBtns(){
+  document.querySelectorAll(".zbtn").forEach(b=>b.classList.toggle("on",Math.abs(+b.dataset.z-cz)<0.08));
+}
 function cplace(){
   if(cz<=1.005){cz=1;cx=0;cy=0}
   const w=cview.clientWidth,h=cview.clientHeight;
@@ -523,56 +541,133 @@ function cplace(){
   ccam.style.transform=cz===1?"":`translate(${cx}px,${cy}px) scale(${cz})`;
   cview.classList.toggle("z",cz>1);if(cz===1)cview.classList.remove("drag");
   zbadge.hidden=cz===1;
-  if(cz>1){zbadge.textContent=cz.toFixed(1)+"× ↺";zbadge.title=t("z_reset")}}
-function czoom(f,px,py){
-  const n=Math.min(6,Math.max(1,cz*f));
-  cx=px-(px-cx)*n/cz;cy=py-(py-cy)*n/cz;cz=n;cplace()}
+  if(cz>1)zbadge.textContent=cz.toFixed(1)+"× ↺";
+  syncZoomBtns();
+}
+function setZoomPreset(z){
+  const w=cview.clientWidth,h=cview.clientHeight;
+  cz=z;
+  if(z===1){cx=0;cy=0}else{cx=w/2-(w/2)*z;cy=h/2-(h/2)*z}
+  cplace();
+}
+document.querySelectorAll(".zbtn").forEach(b=>b.onclick=()=>setZoomPreset(+b.dataset.z));
+function czoom(f,px,py){const n=Math.min(6,Math.max(1,cz*f));cx=px-(px-cx)*n/cz;cy=py-(py-cy)*n/cz;cz=n;cplace()}
 const cpos=e=>{const r=cview.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
-cview.addEventListener("wheel",e=>{
-  if(tab!=="camera")return;
-  e.preventDefault();czoom(e.deltaY<0?1.2:1/1.2,...cpos(e))},{passive:false});
-cview.ondblclick=e=>{
-  if(tab!=="camera"||e.target===zbadge)return;
-  cz>1?(cz=1,cplace()):czoom(2.5,...cpos(e))};
-cview.onpointerdown=e=>{
-  if(tab!=="camera"||e.target===zbadge)return;
-  cpts.set(e.pointerId,cpos(e));cmoved=false;
-  if(cz>1){try{cview.setPointerCapture(e.pointerId)}catch(err){}cview.classList.add("drag")}
-  cpd=0};
-cview.onpointermove=e=>{
-  if(tab!=="camera"||!cpts.has(e.pointerId))return;
-  const o=cpts.get(e.pointerId),p=cpos(e);cpts.set(e.pointerId,p);
-  if(Math.hypot(p[0]-o[0],p[1]-o[1])>2)cmoved=true;
-  if(cpts.size===2){
-    const[a,b]=[...cpts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);
-    if(cpd)czoom(d/cpd,(a[0]+b[0])/2,(a[1]+b[1])/2);cpd=d
-  }else if(cz>1){cx+=p[0]-o[0];cy+=p[1]-o[1];cplace()}};
-cview.onpointerup=cview.onpointercancel=cview.onpointerleave=e=>{
-  const wasTap=tab==="camera"&&e.type==="pointerup"&&e.pointerType==="touch"&&cpts.size===1&&!cmoved;
-  cpts.delete(e.pointerId);if(!cpts.size)cview.classList.remove("drag");cpd=0;
-  if(wasTap){
-    const now=Date.now();
-    if(now-clastTap<300){cz>1?(cz=1,cplace()):czoom(2.5,...cpos(e));clastTap=0}
-    else clastTap=now}};
+cview.addEventListener("wheel",e=>{if(tab!=="camera")return;e.preventDefault();czoom(e.deltaY<0?1.2:1/1.2,...cpos(e))},{passive:false});
+cview.onpointerdown=e=>{if(tab!=="camera"||e.target===zbadge)return;cpts.set(e.pointerId,cpos(e));cmoved=false;if(cz>1){try{cview.setPointerCapture(e.pointerId)}catch(err){}cview.classList.add("drag")}cpd=0};
+cview.onpointermove=e=>{if(tab!=="camera"||!cpts.has(e.pointerId))return;const o=cpts.get(e.pointerId),p=cpos(e);cpts.set(e.pointerId,p);if(Math.hypot(p[0]-o[0],p[1]-o[1])>2)cmoved=true;if(cpts.size===2){const[a,b]=[...cpts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(cpd)czoom(d/cpd,(a[0]+b[0])/2,(a[1]+b[1])/2);cpd=d}else if(cz>1){cx+=p[0]-o[0];cy+=p[1]-o[1];cplace()}};
+cview.onpointerup=cview.onpointercancel=cview.onpointerleave=e=>{const wt=tab==="camera"&&e.type==="pointerup"&&e.pointerType==="touch"&&cpts.size===1&&!cmoved;cpts.delete(e.pointerId);if(!cpts.size)cview.classList.remove("drag");cpd=0;if(wt){const now=Date.now();if(now-clastTap<300){setZoomPreset(cz>1?1:2);clastTap=0}else clastTap=now}};
 zbadge.onpointerdown=e=>e.stopPropagation();
-zbadge.onclick=e=>{e.stopPropagation();cz=1;cplace()};
+zbadge.onclick=e=>{e.stopPropagation();setZoomPreset(1)};
+
+// Video stream
+const cam=$("cam"),fpsEl=$("fps");
+function mjpegUrl(){const p=(S&&S.config&&S.config.camera_port)||8080;return `http://${location.hostname}:${p}/?action=stream`}
+function stopVideo(){clearTimeout(frameT);frameT=null;frameInFlight=false;cam.onload=cam.onerror=null;cam.removeAttribute("src");fpsEl.hidden=true}
+function startVideo(){
+  if(document.hidden||tab!=="camera")return;
+  if(useMjpeg){
+    cam.onload=()=>{$("nocam").hidden=true};
+    cam.onerror=()=>{if(document.hidden||tab!=="camera"||!useMjpeg)return;useMjpeg=false;$("nocam").hidden=false;frameT=setTimeout(loadFrame,250)};
+    cam.src=mjpegUrl();
+  }else loadFrame();
+}
+function loadFrame(){
+  if(document.hidden||tab!=="camera"||frameInFlight)return;
+  frameInFlight=true;const img=new Image();
+  img.onload=()=>{frameInFlight=false;if(tab==="camera"){cam.src=img.src;$("nocam").hidden=true;frameT=setTimeout(loadFrame,1000)}};
+  img.onerror=()=>{frameInFlight=false;if(tab==="camera"){$("nocam").hidden=false;frameT=setTimeout(loadFrame,2000)}};
+  img.src="/frame?"+Date.now();
+}
+async function refreshFps(){
+  if(document.hidden||tab!=="camera")return;
+  try{const j=await api("/api/fps");if(j&&j.ok&&typeof j.fps==="number"){fpsEl.textContent="fps: "+(Number.isInteger(j.fps)?j.fps:j.fps.toFixed(1));fpsEl.hidden=false}else fpsEl.hidden=true}catch(e){fpsEl.hidden=true}
+}
+
+// Screen tab
+const scr=$("scr");
+function applyTouchUI(){
+  $("sview").classList.toggle("touch-on",touchEnabled);
+  $("smode").textContent=touchEnabled?"Touch active":"Read-only";
+  $("smode").className=touchEnabled?"on":"";
+  $("slabel").textContent=touchEnabled?"Touch active":"Read-only";
+  $("stouch").textContent="Touch: "+(touchEnabled?"ON":"OFF");
+  $("stouch").disabled=touchBusy||(!touchEnabled&&!touchAvail);
+  $("srotate").textContent="↻ "+sRot+"°";
+}
+function stopScreenPoll(){clearTimeout(sPollT);sPollT=null;sInFlight=false}
+function loadScreenFrame(){
+  if(document.hidden||tab!=="screen"||sInFlight)return;
+  sInFlight=true;const img=new Image();
+  img.onload=()=>{sInFlight=false;if(tab==="screen"){scr.src=img.src;$("sdot").className="ok";$("noscr").hidden=true;sPollT=setTimeout(loadScreenFrame,1000)}};
+  img.onerror=()=>{sInFlight=false;if(tab==="screen"){$("sdot").className="bad";$("noscr").hidden=false;sPollT=setTimeout(loadScreenFrame,2000)}};
+  img.src="/screen/frame?rot="+sRot+"&t="+Date.now();
+}
+function imgCoords(ev){
+  const r=scr.getBoundingClientRect();if(!r.width||!r.height||!scr.naturalWidth||!scr.naturalHeight)return null;
+  const ir=scr.naturalWidth/scr.naturalHeight,br=r.width/r.height;let cw=r.width,ch=r.height,ox=0,oy=0;
+  if(ir>br){ch=r.width/ir;oy=(r.height-ch)/2}else{cw=r.height*ir;ox=(r.width-cw)/2}
+  const u=(ev.clientX-r.left-ox)/cw,v=(ev.clientY-r.top-oy)/ch;if(u<0||u>1||v<0||v>1)return null;return{x:u,y:v};
+}
+function sendTouch(action,pt){fetch("/screen/touch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action==="up"?{action:"up"}:{action,x:pt.x,y:pt.y}),keepalive:action==="up"}).catch(()=>{})}
+function releaseActive(){if(activePtr!==null){activePtr=null;sendTouch("up",null)}}
+scr.addEventListener("pointerdown",ev=>{if(tab!=="screen"||!touchEnabled||ev.button!==0)return;const pt=imgCoords(ev);if(!pt)return;ev.preventDefault();activePtr=ev.pointerId;lastMoveAt=performance.now();try{scr.setPointerCapture(ev.pointerId)}catch(e){}sendTouch("down",pt)});
+scr.addEventListener("pointermove",ev=>{if(tab!=="screen"||!touchEnabled||activePtr!==ev.pointerId)return;const now=performance.now();if(now-lastMoveAt<40)return;const pt=imgCoords(ev);if(!pt)return;ev.preventDefault();lastMoveAt=now;sendTouch("move",pt)});
+scr.addEventListener("pointerup",ev=>{if(activePtr===ev.pointerId)releaseActive()});
+scr.addEventListener("pointercancel",ev=>{if(activePtr===ev.pointerId)releaseActive()});
+$("stouch").onclick=async()=>{if(touchBusy)return;touchBusy=true;applyTouchUI();try{const j=await api("/api/config",{screen_touch:!touchEnabled});S=j;render()}catch(e){toast(e.message,1)}finally{touchBusy=false;applyTouchUI()}};
+$("srotate").onclick=()=>{releaseActive();sRot=ROTS[(ROTS.indexOf(sRot)+1)%ROTS.length];try{localStorage.setItem(ROT_KEY,String(sRot))}catch(e){}applyTouchUI();stopScreenPoll();loadScreenFrame()};
+$("srefresh").onclick=()=>{stopScreenPoll();loadScreenFrame()};
+
+// Tabs & 3-page switcher
+function setPg(n){
+  pg=n;try{localStorage.setItem(PG_KEY,String(n))}catch(e){}
+  for(let i=1;i<=3;i++){$("pg_"+i).hidden=(i!==n);$("pg_btn_"+i).classList.toggle("active",i===n)}
+  if(n===2)refreshTelemetry();
+}
+[1,2,3].forEach(i=>$("pg_btn_"+i).onclick=()=>setPg(i));
+function setTab(next){
+  if(tab==="screen")releaseActive();
+  tab=next;try{localStorage.setItem(TAB_KEY,tab)}catch(e){}
+  const c=tab==="camera";
+  $("tab_cam").classList.toggle("active",c);$("tab_scr").classList.toggle("active",!c);
+  $("pane_cam").hidden=!c;$("pane_scr").hidden=c;
+  startTimers();
+}
+$("tab_cam").onclick=()=>setTab("camera");
+$("tab_scr").onclick=()=>setTab("screen");
+
+async function refreshState(force){
+  if(!force&&(document.hidden||sending||Date.now()<busyUntil))return;
+  try{const j=await api("/api/state");if(force||!(sending||Date.now()<busyUntil)){S=j;render()}}
+  catch(e){if(S){S.camera=false;render()}}
+}
+function stopTimers(){releaseActive();stopVideo();stopScreenPoll();clearInterval(fpsT);clearInterval(telT);clearInterval(stateT);clearInterval(lampT);clearInterval(ovT)}
+function startTimers(){
+  stopTimers();if(document.hidden)return;
+  if(tab==="camera"){
+    useMjpeg=true;startVideo();refreshFps();refreshTelemetry();
+    fpsT=setInterval(refreshFps,2000);
+    telT=setInterval(refreshTelemetry,2500);
+    ovT=setInterval(tickOverlays,1800);
+  }else loadScreenFrame();
+  stateT=setInterval(()=>refreshState(0),8000);
+  lampT=setInterval(()=>{if(S&&S.config&&S.config.light_host)lampGo(null)},15000);
+}
 window.addEventListener("resize",cplace);
 window.addEventListener("blur",releaseActive);
-document.addEventListener("visibilitychange",()=>{
-  if(document.hidden)stopTimers();
-  else{refreshState(0);if(S&&S.config.light_host)lampGo(null);startTimers()}});
-window.addEventListener("pageshow",ev=>{
-  if(ev.persisted||(!document.hidden&&!stateT)){
-    refreshState(0);if(S&&S.config.light_host)lampGo(null);startTimers()}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stopTimers();else{refreshState(0);startTimers()}});
+
 (async()=>{
-  L=(navigator.language||"en").toLowerCase().startsWith("it")?"it":"en";
-  applyLabels();
-  applyTabUI();
-  while(!S){
-    await refreshState(1);
-    if(!S)await new Promise(r=>setTimeout(r,3000))}
-  if(S.config.light_host)lampGo(null);
-  startTimers()})();
+  setPg(pg);
+  const c=tab==="camera";
+  $("tab_cam").classList.toggle("active",c);$("tab_scr").classList.toggle("active",!c);
+  $("pane_cam").hidden=!c;$("pane_scr").hidden=c;
+  applyOverlaysUI();
+  while(!S){await refreshState(1);if(!S)await new Promise(r=>setTimeout(r,3000))}
+  if(S.config&&S.config.light_host)lampGo(null);
+  startTimers();
+})();
 </script>
 </body>
 </html>
