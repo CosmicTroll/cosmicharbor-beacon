@@ -16,6 +16,7 @@
 
 #define GC200_DEV "/dev/c5_2d"
 #define GC200_STRIDE_ALIGN(x) (((uint32_t)(x) + 15U) & ~15U)
+#define GC200_OFF_ALIGN(x) (((uint32_t)(x) + 63U) & ~63U)
 #define GC200_PAGE_ALIGN(x, ps) (((size_t)(x) + ((ps) - 1U)) & ~((ps) - 1U))
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -27,6 +28,15 @@ static struct c5_2d_info g_info;
 static double g_last_blit_ms = -1.0;
 static char g_err[128] = "not initialized";
 
+/* Persistent single packed DMA buffer reused across gc200_bench_json() calls.
+ * Avoids repeated contiguous order-6 alloc_pages_exact() calls that can ENOMEM
+ * on fragmented X2600 RAM. Layout: [dst @ offset 0 | src @ src_offset]. */
+static struct c5_2d_alloc g_bench_al;
+static void *g_bench_map = NULL;
+static size_t g_bench_map_len = 0;
+static uint16_t g_bench_w = 0, g_bench_h = 0;
+static uint32_t g_bench_stride = 0, g_bench_src_off = 0, g_bench_bytes = 0;
+
 static double mono_ms(void)
 {
     struct timespec t;
@@ -34,13 +44,52 @@ static double mono_ms(void)
     return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
 }
 
+static void gc200_free_bench_locked(void)
+{
+    if (g_bench_map && g_bench_map != MAP_FAILED && g_bench_map_len > 0) {
+        munmap(g_bench_map, g_bench_map_len);
+    }
+    memset(&g_bench_al, 0, sizeof(g_bench_al));
+    g_bench_map = NULL;
+    g_bench_map_len = 0;
+    g_bench_w = 0;
+    g_bench_h = 0;
+    g_bench_stride = 0;
+    g_bench_src_off = 0;
+    g_bench_bytes = 0;
+}
+
 static void gc200_close_locked(void)
 {
+    gc200_free_bench_locked();
     if (g_fd >= 0) {
         close(g_fd);
         g_fd = -1;
     }
     g_avail = 0;
+}
+
+static int gc200_open_locked(void)
+{
+    if (g_fd >= 0) return 0;
+    g_fd = open(GC200_DEV, O_RDWR | O_CLOEXEC);
+    if (g_fd < 0) {
+        snprintf(g_err, sizeof(g_err), "%s", strerror(errno));
+        return -1;
+    }
+    if (ioctl(g_fd, C5_2D_IOC_INFO, &g_info) < 0) {
+        snprintf(g_err, sizeof(g_err), "INFO failed: %s", strerror(errno));
+        gc200_close_locked();
+        return -1;
+    }
+    if (g_info.version < 1 || g_info.max_jobs == 0 || g_info.max_buffer == 0) {
+        snprintf(g_err, sizeof(g_err), "unsupported c5_2d ABI version %u", g_info.version);
+        gc200_close_locked();
+        return -1;
+    }
+    g_avail = 1;
+    g_err[0] = '\0';
+    return 0;
 }
 
 void gc200_init(int enabled_default)
@@ -52,29 +101,11 @@ void gc200_init(int enabled_default)
     memset(&g_info, 0, sizeof(g_info));
     gc200_close_locked();
 
-    g_fd = open(GC200_DEV, O_RDWR | O_CLOEXEC);
-    if (g_fd < 0) {
-        snprintf(g_err, sizeof(g_err), "%s", strerror(errno));
+    if (gc200_open_locked() < 0) {
         LOGI("gc200: %s unavailable (%s); using CPU/browser fallback", GC200_DEV, g_err);
         pthread_mutex_unlock(&g_mu);
         return;
     }
-    if (ioctl(g_fd, C5_2D_IOC_INFO, &g_info) < 0) {
-        snprintf(g_err, sizeof(g_err), "INFO failed: %s", strerror(errno));
-        LOGW("gc200: %s", g_err);
-        gc200_close_locked();
-        pthread_mutex_unlock(&g_mu);
-        return;
-    }
-    if (g_info.version < 1 || g_info.max_jobs == 0 || g_info.max_buffer == 0) {
-        snprintf(g_err, sizeof(g_err), "unsupported c5_2d ABI version %u", g_info.version);
-        LOGW("gc200: %s", g_err);
-        gc200_close_locked();
-        pthread_mutex_unlock(&g_mu);
-        return;
-    }
-    g_avail = 1;
-    g_err[0] = '\0';
     LOGI("gc200: ready (abi v%u, max_jobs=%u, max_buf=%u)",
          g_info.version, g_info.max_jobs, g_info.max_buffer);
     pthread_mutex_unlock(&g_mu);
@@ -149,25 +180,70 @@ static int gc200_alloc_map_locked(uint32_t bytes, struct c5_2d_alloc *al, void *
     if (ioctl(g_fd, C5_2D_IOC_ALLOC, al) < 0)
         return -1;
     m = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, g_fd, (off_t)al->buffer * (off_t)ps);
-    if (m == MAP_FAILED)
+    if (m == MAP_FAILED) {
+        int e = errno;
+        /* In c5_2d, an unmapped buffer stays in client->buffers[] until close().
+         * Preserve no leaks: reset errno after returning failure so caller can reopen if needed. */
+        errno = e;
         return -1;
+    }
     *map_out = m;
     *map_len = sz;
     return 0;
 }
 
+/* Ensures a single reusable packed DMA buffer for bench (dst + src).
+ * Tries 320x180 first, falls back to 160x90 if contiguous RAM is fragmented. */
+static int gc200_ensure_bench_buf_locked(int *err_out)
+{
+    static const struct { uint16_t w, h; } SIZES[] = {
+        {320, 180},
+        {160, 90},
+    };
+    size_t i;
+    int last_err = ENOMEM;
+
+    if (g_bench_map && g_bench_map != MAP_FAILED && g_bench_map_len > 0)
+        return 0;
+
+    for (i = 0; i < sizeof(SIZES) / sizeof(SIZES[0]); i++) {
+        uint16_t w = SIZES[i].w, h = SIZES[i].h;
+        uint32_t stride = GC200_STRIDE_ALIGN((uint32_t)w * 4U);
+        uint32_t one = stride * (uint32_t)h;
+        uint32_t src_off = GC200_OFF_ALIGN(one);
+        uint32_t total = src_off + one;
+        struct c5_2d_alloc al;
+        void *m = NULL;
+        size_t mlen = 0;
+
+        if (total > g_info.max_buffer)
+            continue;
+        if (gc200_alloc_map_locked(total, &al, &m, &mlen) == 0) {
+            g_bench_al = al;
+            g_bench_map = m;
+            g_bench_map_len = mlen;
+            g_bench_w = w;
+            g_bench_h = h;
+            g_bench_stride = stride;
+            g_bench_src_off = src_off;
+            g_bench_bytes = one;
+            return 0;
+        }
+        last_err = errno;
+        if (last_err != ENOMEM && last_err != ENOSPC)
+            break;
+    }
+    if (err_out) *err_out = last_err;
+    return -1;
+}
+
 Json *gc200_bench_json(void)
 {
     Json *out = jobj();
-    const uint16_t W = 320, H = 180;
-    const uint32_t stride = GC200_STRIDE_ALIGN(W * 4U);
-    const uint32_t bytes = stride * H;
-    struct c5_2d_alloc dst_a, src_a;
-    void *dst_m = NULL, *src_m = NULL;
-    size_t dst_len = 0, src_len = 0;
     struct c5_2d_job job;
     struct c5_2d_submit sub;
     double t0, dt;
+    int e = 0;
 
     pthread_mutex_lock(&g_mu);
     if (!g_avail || g_hung || g_fd < 0) {
@@ -176,50 +252,36 @@ Json *gc200_bench_json(void)
         pthread_mutex_unlock(&g_mu);
         return out;
     }
-    if (bytes > g_info.max_buffer) {
-        jset(out, "ok", jbool(0));
-        jset(out, "error", jstr("benchmark buffer exceeds max_buffer"));
-        pthread_mutex_unlock(&g_mu);
-        return out;
-    }
-    if (gc200_alloc_map_locked(bytes, &dst_a, &dst_m, &dst_len) < 0) {
-        jset(out, "ok", jbool(0));
-        jset(out, "error", jstr(strerror(errno)));
-        pthread_mutex_unlock(&g_mu);
-        return out;
-    }
-    if (gc200_alloc_map_locked(bytes, &src_a, &src_m, &src_len) < 0) {
-        int e = errno;
-        munmap(dst_m, dst_len);
+    if (gc200_ensure_bench_buf_locked(&e) < 0) {
         jset(out, "ok", jbool(0));
         jset(out, "error", jstr(strerror(e)));
         pthread_mutex_unlock(&g_mu);
         return out;
     }
 
-    memset(dst_m, 0x20, bytes);
-    memset(src_m, 0x80, bytes);
+    memset(g_bench_map, 0x20, g_bench_bytes);
+    memset((uint8_t *)g_bench_map + g_bench_src_off, 0x80, g_bench_bytes);
 
     memset(&job, 0, sizeof(job));
     job.op = C5_2D_BLEND;
     job.turn = C5_2D_TURN_0;
     job.alpha = 180;
-    job.dst.buffer = dst_a.buffer;
+    job.dst.buffer = g_bench_al.buffer;
     job.dst.offset = 0;
-    job.dst.stride = stride;
-    job.dst.width = W;
-    job.dst.height = H;
+    job.dst.stride = g_bench_stride;
+    job.dst.width = g_bench_w;
+    job.dst.height = g_bench_h;
     job.dst.format = C5_2D_XRGB8888;
-    job.src.buffer = src_a.buffer;
-    job.src.offset = 0;
-    job.src.stride = stride;
-    job.src.width = W;
-    job.src.height = H;
+    job.src.buffer = g_bench_al.buffer;
+    job.src.offset = g_bench_src_off;
+    job.src.stride = g_bench_stride;
+    job.src.width = g_bench_w;
+    job.src.height = g_bench_h;
     job.src.format = C5_2D_ARGB8888;
     job.x = 0;
     job.y = 0;
-    job.w = W;
-    job.h = H;
+    job.w = g_bench_w;
+    job.h = g_bench_h;
 
     memset(&sub, 0, sizeof(sub));
     sub.jobs = (uint64_t)(uintptr_t)&job;
@@ -227,23 +289,19 @@ Json *gc200_bench_json(void)
 
     t0 = mono_ms();
     if (ioctl(g_fd, C5_2D_IOC_SUBMIT, &sub) < 0) {
-        int e = errno;
-        munmap(src_m, src_len);
-        munmap(dst_m, dst_len);
+        e = errno;
         jset(out, "ok", jbool(0));
         jset(out, "error", jstr(strerror(e)));
         pthread_mutex_unlock(&g_mu);
         return out;
     }
     if (ioctl(g_fd, C5_2D_IOC_WAIT, &sub.fence) < 0) {
-        int e = errno;
+        e = errno;
         if (e == EIO) {
             g_hung = 1;
             snprintf(g_err, sizeof(g_err), "GC200 hang (EIO); reboot required to reset engine");
             LOGE("gc200: %s", g_err);
         }
-        munmap(src_m, src_len);
-        munmap(dst_m, dst_len);
         jset(out, "ok", jbool(0));
         jset(out, "error", jstr(strerror(e)));
         pthread_mutex_unlock(&g_mu);
@@ -252,13 +310,11 @@ Json *gc200_bench_json(void)
     dt = mono_ms() - t0;
     g_last_blit_ms = dt;
 
-    munmap(src_m, src_len);
-    munmap(dst_m, dst_len);
-
     jset(out, "ok", jbool(1));
-    jset(out, "width", jint(W));
-    jset(out, "height", jint(H));
+    jset(out, "width", jint(g_bench_w));
+    jset(out, "height", jint(g_bench_h));
     jset(out, "op", jstr("C5_2D_BLEND"));
+    jset(out, "packed_buffer", jbool(1));
     jset(out, "elapsed_ms", jdbl(dt));
     pthread_mutex_unlock(&g_mu);
     return out;
@@ -268,10 +324,10 @@ int gc200_blit_argb_over_xrgb(uint32_t *dst, int dst_w, int dst_h,
                               const uint32_t *src, int src_w, int src_h,
                               int dx, int dy, uint8_t alpha, double *elapsed_ms)
 {
-    uint32_t dst_stride, src_stride, dst_bytes, src_bytes;
-    struct c5_2d_alloc dst_a, src_a;
-    void *dst_m = NULL, *src_m = NULL;
-    size_t dst_len = 0, src_len = 0;
+    uint32_t dst_stride, src_stride, dst_bytes, src_bytes, src_off, total;
+    struct c5_2d_alloc al;
+    void *m = NULL;
+    size_t mlen = 0;
     struct c5_2d_job job;
     struct c5_2d_submit sub;
     int y, w, h;
@@ -290,43 +346,40 @@ int gc200_blit_argb_over_xrgb(uint32_t *dst, int dst_w, int dst_h,
     src_stride = GC200_STRIDE_ALIGN((uint32_t)src_w * 4U);
     dst_bytes = dst_stride * (uint32_t)dst_h;
     src_bytes = src_stride * (uint32_t)src_h;
+    src_off = GC200_OFF_ALIGN(dst_bytes);
+    total = src_off + src_bytes;
 
     pthread_mutex_lock(&g_mu);
     if (!g_avail || !g_enabled || g_hung || g_fd < 0) {
         pthread_mutex_unlock(&g_mu);
         return -1;
     }
-    if (dst_bytes > g_info.max_buffer || src_bytes > g_info.max_buffer) {
+    if (total > g_info.max_buffer) {
         pthread_mutex_unlock(&g_mu);
         return -1;
     }
-    if (gc200_alloc_map_locked(dst_bytes, &dst_a, &dst_m, &dst_len) < 0) {
-        pthread_mutex_unlock(&g_mu);
-        return -1;
-    }
-    if (gc200_alloc_map_locked(src_bytes, &src_a, &src_m, &src_len) < 0) {
-        munmap(dst_m, dst_len);
+    if (gc200_alloc_map_locked(total, &al, &m, &mlen) < 0) {
         pthread_mutex_unlock(&g_mu);
         return -1;
     }
 
     for (y = 0; y < dst_h; y++)
-        memcpy((uint8_t *)dst_m + (size_t)y * dst_stride, dst + (size_t)y * dst_w, (size_t)dst_w * 4U);
+        memcpy((uint8_t *)m + (size_t)y * dst_stride, dst + (size_t)y * dst_w, (size_t)dst_w * 4U);
     for (y = 0; y < src_h; y++)
-        memcpy((uint8_t *)src_m + (size_t)y * src_stride, src + (size_t)y * src_w, (size_t)src_w * 4U);
+        memcpy((uint8_t *)m + src_off + (size_t)y * src_stride, src + (size_t)y * src_w, (size_t)src_w * 4U);
 
     memset(&job, 0, sizeof(job));
     job.op = C5_2D_BLEND;
     job.turn = C5_2D_TURN_0;
     job.alpha = alpha;
-    job.dst.buffer = dst_a.buffer;
+    job.dst.buffer = al.buffer;
     job.dst.offset = 0;
     job.dst.stride = dst_stride;
     job.dst.width = (uint16_t)dst_w;
     job.dst.height = (uint16_t)dst_h;
     job.dst.format = C5_2D_XRGB8888;
-    job.src.buffer = src_a.buffer;
-    job.src.offset = 0;
+    job.src.buffer = al.buffer;
+    job.src.offset = src_off;
     job.src.stride = src_stride;
     job.src.width = (uint16_t)src_w;
     job.src.height = (uint16_t)src_h;
@@ -347,8 +400,7 @@ int gc200_blit_argb_over_xrgb(uint32_t *dst, int dst_w, int dst_h,
             snprintf(g_err, sizeof(g_err), "GC200 hang (EIO); reboot required to reset engine");
             LOGE("gc200: %s", g_err);
         }
-        munmap(src_m, src_len);
-        munmap(dst_m, dst_len);
+        munmap(m, mlen);
         pthread_mutex_unlock(&g_mu);
         return -1;
     }
@@ -357,10 +409,9 @@ int gc200_blit_argb_over_xrgb(uint32_t *dst, int dst_w, int dst_h,
     if (elapsed_ms) *elapsed_ms = dt;
 
     for (y = 0; y < dst_h; y++)
-        memcpy(dst + (size_t)y * dst_w, (const uint8_t *)dst_m + (size_t)y * dst_stride, (size_t)dst_w * 4U);
+        memcpy(dst + (size_t)y * dst_w, (const uint8_t *)m + (size_t)y * dst_stride, (size_t)dst_w * 4U);
 
-    munmap(src_m, src_len);
-    munmap(dst_m, dst_len);
+    munmap(m, mlen);
     pthread_mutex_unlock(&g_mu);
     return 0;
 }
